@@ -31,6 +31,9 @@ assets and work offline.
   `#refresh`, `#support-url`, and per-server `##name` directives. Refresh
   replaces profiles belonging to that subscription while preserving matching
   profile IDs and the current selection where possible.
+- Subscriptions can also be added by a `nodeway://import#<url or base64url>` link
+  (for example, from a bot button): NodeTun registers the `nodeway://` protocol
+  handler on startup and forwards the link to the already running instance.
 - Profile checks and active-tunnel latency probes use the local SOCKS5 proxy and
   `connectivitycheck.gstatic.com/generate_204`. A profile check temporarily
   disconnects an active tunnel and restores it after a completed (not cancelled)
@@ -38,7 +41,9 @@ assets and work offline.
   profile is active; otherwise it checks that profile separately.
 - Profile settings are stored only in `profiles.db` beside `NodeTun.exe`.
 - Only one NodeTun instance is allowed by a named mutex. A second launch
-  restores and focuses the existing window instead of starting competing services.
+  restores and focuses the existing window; if it was started with a
+  `nodeway://import#…` link, that link is forwarded to the running instance
+  instead of starting competing services.
 - Settings are written through a temporary file and replaced atomically with
   `MoveFileExW`, so an interrupted write does not truncate `profiles.db`.
 - Before connecting, the generated Xray configuration is checked in test mode;
@@ -54,7 +59,7 @@ assets and work offline.
 - After Windows resumes from sleep or hibernation, the app waits five seconds
   and tests the active local SOCKS tunnel in a background worker. If traffic is
   still unavailable after retries, it restarts the active profile.
-- Every `xray.exe` and `olcrtc.exe` child process belongs to a Windows Job Object
+- Every `xray.exe`, `olcrtc.exe` and `turnrelay-proxy.exe` child process belongs to a Windows Job Object
   with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, including validation and ping
   processes, so terminating NodeTun cannot leave a tunnel core running.
 - Profile preparation and `xray run -test` run in background workers. Process
@@ -70,7 +75,7 @@ assets and work offline.
   Xray build that supports them), stored in `profiles.db`, and changing the list
   restarts the active connection. Child processes with a different executable name are
   not matched automatically. System DNS queries are always handled by the tunnel.
-- QR scanning and updates are not implemented yet.
+- QR scanning is not implemented yet.
 
 The Release build statically includes the Microsoft Visual C++ runtime and does
 not require Microsoft Visual C++ 2015-2022 Redistributable (x64). WebView2
