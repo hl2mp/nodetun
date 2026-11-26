@@ -444,6 +444,11 @@
       // событиями, и подмешивать в них наш замер нельзя.
       if (state.vpnState !== 'connected') return;
       latencyTick += 1;
+      var activeId = state.model.activeProfileId;
+      if (activeId) {
+        var measured = currentLatency();
+        state.ping.results[activeId] = measured;
+      }
       emitVpn('connected', '');
     }, LATENCY_STEP_MS);
   }
@@ -500,6 +505,18 @@
     var ids = parseIds(jsonIds);
     if (!ids.length || state.ping.running) return;
     runPing(ids);
+  }
+
+  /** Проверка отклика через активный туннель (аналог StartLatencyProbe на нативе). */
+  function probeLatency() {
+    if (state.vpnState !== 'connected') return;
+    var activeId = state.model.activeProfileId;
+    if (!activeId) return;
+    var measured = mockLatency(activeId);
+    if (measured < 0) measured = 0;
+    state.ping.results[activeId] = measured;
+    emitVpn('connected', '');
+    emitProfiles();
   }
 
   /**
@@ -737,6 +754,7 @@ setThemeMode: function (mode) {
 
     pingProfiles: pingProfiles,
     cancelPing: cancelPing,
+    probeLatency: probeLatency,
 
     refreshSubscription: function (id) {
       var target = state.model.subscriptions.filter(function (s) { return s.id === id; })[0];
@@ -766,31 +784,42 @@ setThemeMode: function (mode) {
     },
 
     saveProfile: function (id, link, name) {
-      var isVless = link.indexOf('vless://') === 0;
       var isOlcrtc = link.indexOf('olcrtc://') === 0;
-      if (!isVless && !isOlcrtc) {
-        return JSON.stringify({ ok: false, message: 'Поддерживаются только ссылки vless:// и olcrtc://' });
+      var isTurnrelay = link.indexOf('turnrelay://') === 0;
+      var xrayProtocols = ['vless://', 'vmess://', 'trojan://', 'ss://', 'socks://', 'socks5://', 'http://', 'https://'];
+      var isXray = xrayProtocols.some(function (prefix) { return link.indexOf(prefix) === 0; });
+      if (!isXray && !isOlcrtc && !isTurnrelay) {
+        return JSON.stringify({ ok: false, message: 'Поддерживаются ссылки xray://, olcrtc:// и turnrelay://' });
+      }
+      var proto = 'vless';
+      if (isXray) {
+        if (link.indexOf('vmess://') === 0) proto = 'vmess';
+        else if (link.indexOf('trojan://') === 0) proto = 'trojan';
+        else if (link.indexOf('ss://') === 0) proto = 'shadowsocks';
+        else if (link.indexOf('socks') === 0) proto = 'socks';
+        else if (link.indexOf('http') === 0) proto = 'http';
       }
       var existing = id ? state.model.profiles.find(function (p) { return p.id === id; }) : null;
       if (existing) {
         existing.link = link;
         existing.name = name;
+        existing.type = isOlcrtc ? 'olcrtc' : isTurnrelay ? 'turnrelay' : proto;
       } else {
         var newId = 'manual-' + Math.random().toString(36).substr(2, 9);
         state.model.profiles.push({
           id: newId,
-          name: name || (isOlcrtc ? 'OLCRTC Сервер' : 'VLESS Сервер'),
+          name: name || (isOlcrtc ? 'OLCRTC Сервер' : isTurnrelay ? 'TURNRELAY Сервер' : proto.toUpperCase() + ' Сервер'),
           link: link,
           source: 'manual',
           fromSubscription: false,
           subscriptionId: null,
           subscriptionName: '',
-          type: isOlcrtc ? 'olcrtc' : 'vless',
-          detail: isOlcrtc ? 'olcrtc · JITSI / datachannel' : '1.2.3.4:443 · REALITY/tcp',
-          address: isOlcrtc ? 'room-01' : '1.2.3.4',
-          port: isOlcrtc ? 0 : 443,
-          network: isOlcrtc ? '' : 'tcp',
-          security: isOlcrtc ? '' : 'reality',
+          type: isOlcrtc ? 'olcrtc' : isTurnrelay ? 'turnrelay' : proto,
+          detail: isOlcrtc ? 'olcrtc · JITSI / datachannel' : '1.2.3.4:443 · ' + proto.toUpperCase(),
+          address: '1.2.3.4',
+          port: 443,
+          network: 'tcp',
+          security: 'none',
           sni: 'example.com'
         });
       }

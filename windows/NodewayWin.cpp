@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <cwctype>
 #include <fstream>
 #include <functional>
@@ -87,7 +88,11 @@ struct Subscription {
 };
 
 struct Vless {
+    std::wstring protocol = L"vless";
     std::wstring id;
+    std::wstring password;
+    std::wstring method;
+    std::wstring username;
     std::wstring address;
     int port = 0;
     std::wstring remark;
@@ -227,7 +232,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.3";
+const std::wstring APP_VERSION = L"1.0.4";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -401,12 +406,324 @@ std::map<std::wstring, std::wstring> ParseQuery(const std::wstring& query) {
     return values;
 }
 
-bool ParseVless(const std::wstring& raw, Vless& out, std::wstring& error) {
-    const std::wstring link = Trim(raw);
-    if (Lower(link).compare(0, 8, L"vless://") != 0) {
-        error = L"Поддерживаются ссылки vless://, olcrtc:// и turnrelay://";
+static std::wstring Base64DecodeWide(const std::wstring& input) {
+    std::wstring encoded;
+    for (wchar_t ch : input) {
+        if (ch == L'\r' || ch == L'\n' || ch == L' ') continue;
+        if (ch == L'-') ch = L'+';
+        if (ch == L'_') ch = L'/';
+        encoded.push_back(ch);
+    }
+    while (!encoded.empty() && encoded.size() % 4) encoded.push_back(L'=');
+    if (encoded.empty()) return L"";
+    DWORD size = 0;
+    if (!CryptStringToBinaryW(encoded.c_str(), static_cast<DWORD>(encoded.size()),
+        CRYPT_STRING_BASE64, nullptr, &size, nullptr, nullptr) || !size)
+        return L"";
+    std::vector<BYTE> bytes(size);
+    if (!CryptStringToBinaryW(encoded.c_str(), static_cast<DWORD>(encoded.size()),
+        CRYPT_STRING_BASE64, bytes.data(), &size, nullptr, nullptr))
+        return L"";
+    int needed = MultiByteToWideChar(CP_UTF8, 0, reinterpret_cast<char*>(bytes.data()),
+        static_cast<int>(size), nullptr, 0);
+    if (needed <= 0) return L"";
+    std::wstring result(needed, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, reinterpret_cast<char*>(bytes.data()),
+        static_cast<int>(size), result.data(), needed);
+    return result;
+}
+
+static std::map<std::wstring, std::wstring> ParseJsonFlat(const std::wstring& json) {
+    std::map<std::wstring, std::wstring> values;
+    std::size_t pos = 0;
+    while (true) {
+        const std::size_t keyPos = json.find(L'"', pos);
+        if (keyPos == std::wstring::npos) break;
+        const std::size_t keyEnd = json.find(L'"', keyPos + 1);
+        if (keyEnd == std::wstring::npos) break;
+        std::wstring key = json.substr(keyPos + 1, keyEnd - keyPos - 1);
+        std::size_t colon = json.find(L':', keyEnd);
+        if (colon == std::wstring::npos) break;
+        // skip whitespace
+        while (colon + 1 < json.size() && (json[colon + 1] == L' ' || json[colon + 1] == L'\t' ||
+               json[colon + 1] == L'\r' || json[colon + 1] == L'\n')) ++colon;
+        if (colon + 1 >= json.size()) break;
+        if (json[colon + 1] == L'"') {
+            const std::size_t valStart = colon + 2;
+            const std::size_t valEnd = json.find(L'"', valStart);
+            if (valEnd == std::wstring::npos) break;
+            values[key] = json.substr(valStart, valEnd - valStart);
+            pos = valEnd + 1;
+        } else {
+            std::size_t valStart = colon + 1;
+            std::size_t valEnd = json.find_first_of(L",}", valStart);
+            if (valEnd == std::wstring::npos) valEnd = json.size();
+            values[key] = Trim(json.substr(valStart, valEnd - valStart));
+            pos = valEnd;
+        }
+    }
+    return values;
+}
+
+bool ParseVmessLink(const std::wstring& link, Vless& out, std::wstring& error) {
+    out.protocol = L"vmess";
+    const std::wstring body = link.substr(8);
+    // base64 JSON form
+    if (body.find(L'@') == std::wstring::npos) {
+        const std::wstring decoded = Base64DecodeWide(body);
+        if (decoded.find(L'{') != std::wstring::npos) {
+            const auto v = ParseJsonFlat(decoded);
+            auto get = [&](const wchar_t* key) {
+                auto it = v.find(key);
+                return it == v.end() ? L"" : it->second;
+            };
+            out.id = get(L"id");
+            out.address = get(L"add");
+            const std::wstring portText = get(L"port");
+            if (!portText.empty()) { try { out.port = std::stoi(portText); } catch (...) { out.port = 443; } }
+            out.remark = get(L"ps");
+            out.query[L"type"] = get(L"net");
+            if (out.query[L"type"].empty()) out.query[L"type"] = L"tcp";
+            out.query[L"security"] = get(L"tls");
+            if (out.query[L"security"] == L"tls") out.query[L"security"] = L"tls";
+            else if (out.query[L"security"].empty()) out.query[L"security"] = L"none";
+            out.query[L"sni"] = get(L"sni");
+            out.query[L"host"] = get(L"host");
+            out.query[L"path"] = get(L"path");
+            out.query[L"serviceName"] = get(L"service");
+            out.query[L"alpn"] = get(L"alpn");
+            out.query[L"fp"] = get(L"fp");
+            out.query[L"flow"] = get(L"flow");
+            if (get(L"aid") == L"0" || get(L"aid").empty()) {}
+            if (out.address.empty() || out.id.empty() || out.port <= 0) {
+                error = L"Некорректная ссылка vmess";
+                return false;
+            }
+            if (out.query[L"type"].empty()) out.query[L"type"] = L"tcp";
+            return true;
+        }
+    }
+    // query-style vmess://uuid@host:port?...
+    const std::size_t at = body.find(L'@');
+    if (at == std::wstring::npos) {
+        error = L"Некорректная ссылка vmess";
         return false;
     }
+    // reuse vless parser logic by constructing? Just parse manually.
+    out.id = body.substr(0, at);
+    std::wstring rest = body.substr(at + 1);
+    const std::size_t hash = rest.find(L'#');
+    if (hash != std::wstring::npos) { out.remark = UrlDecode(rest.substr(hash + 1)); rest = rest.substr(0, hash); }
+    const std::size_t q = rest.find(L'?');
+    std::wstring hp = q == std::wstring::npos ? rest : rest.substr(0, q);
+    std::wstring query = q == std::wstring::npos ? L"" : rest.substr(q + 1);
+    // parse host:port
+    std::wstring hostPart, portText = L"443";
+    if (!hp.empty() && hp[0] == L'[') {
+        const std::size_t b = hp.find(L']');
+        hostPart = hp.substr(1, b - 1);
+        if (b + 2 <= hp.size()) portText = hp.substr(b + 2);
+    } else {
+        const std::size_t c = hp.rfind(L':');
+        if (c != std::wstring::npos) { hostPart = hp.substr(0, c); portText = hp.substr(c + 1); }
+        else hostPart = hp;
+    }
+    out.address = hostPart;
+    try { out.port = std::stoi(portText); } catch (...) { out.port = 443; }
+    out.query = ParseQuery(query);
+    std::wstring& network = out.query[L"type"];
+    if (network.empty()) network = L"tcp";
+    std::wstring& security = out.query[L"security"];
+    if (security.empty()) security = L"none";
+    if (out.address.empty() || out.id.empty()) { error = L"Некорректная ссылка vmess"; return false; }
+    return true;
+}
+
+bool ParseTrojanLink(const std::wstring& link, Vless& out, std::wstring& error) {
+    out.protocol = L"trojan";
+    const std::wstring body = link.substr(9);
+    const std::size_t hash = body.find(L'#');
+    const std::wstring beforeFragment = hash == std::wstring::npos ? body : body.substr(0, hash);
+    out.remark = hash == std::wstring::npos ? L"" : UrlDecode(body.substr(hash + 1));
+    const std::size_t q = beforeFragment.find(L'?');
+    const std::wstring authority = q == std::wstring::npos ? beforeFragment : beforeFragment.substr(0, q);
+    const std::wstring query = q == std::wstring::npos ? L"" : beforeFragment.substr(q + 1);
+    const std::size_t at = authority.find(L'@');
+    if (at == std::wstring::npos) { error = L"Некорректная ссылка trojan"; return false; }
+    out.password = UrlDecode(authority.substr(0, at));
+    std::wstring hostPort = authority.substr(at + 1);
+    std::wstring portText = L"443";
+    std::wstring hostPart;
+    if (!hostPort.empty() && hostPort[0] == L'[') {
+        const std::size_t b = hostPort.find(L']');
+        hostPart = hostPort.substr(1, b - 1);
+        if (b + 2 <= hostPort.size()) portText = hostPort.substr(b + 2);
+    } else {
+        const std::size_t c = hostPort.rfind(L':');
+        if (c != std::wstring::npos) { hostPart = hostPort.substr(0, c); portText = hostPort.substr(c + 1); }
+        else hostPart = hostPort;
+    }
+    out.address = hostPart;
+    try { out.port = std::stoi(portText); } catch (...) { out.port = 443; }
+    out.query = ParseQuery(query);
+    if (out.query.find(L"security") == out.query.end()) out.query[L"security"] = L"tls";
+    if (out.address.empty() || out.password.empty()) { error = L"Некорректная ссылка trojan"; return false; }
+    return true;
+}
+
+bool ParseShadowsocksLink(const std::wstring& link, Vless& out, std::wstring& error) {
+    out.protocol = L"shadowsocks";
+    std::wstring body = link.substr(5);
+    // strip fragment
+    const std::size_t hash = body.find(L'#');
+    if (hash != std::wstring::npos) { out.remark = UrlDecode(body.substr(hash + 1)); body = body.substr(0, hash); }
+    // SIP002: ss://base64(method:password)@host:port or ss://method:password@host:port
+    std::wstring userinfo, hostport;
+    const std::size_t at = body.find(L'@');
+    if (at != std::wstring::npos) {
+        userinfo = body.substr(0, at);
+        hostport = body.substr(at + 1);
+    } else {
+        // whole base64
+        const std::wstring decoded = Base64DecodeWide(body);
+        const std::size_t a2 = decoded.find(L'@');
+        if (a2 == std::wstring::npos) { error = L"Некорректная ссылка ss"; return false; }
+        userinfo = decoded.substr(0, a2);
+        hostport = decoded.substr(a2 + 1);
+    }
+    // userinfo may be base64(method:password) or method:password
+    std::wstring methodPass = userinfo;
+    if (userinfo.find(L':') == std::wstring::npos) {
+        const std::wstring dec = Base64DecodeWide(userinfo);
+        if (!dec.empty()) methodPass = dec;
+    }
+    const std::size_t colon = methodPass.find(L':');
+    if (colon == std::wstring::npos) { error = L"Некорректная ссылка ss"; return false; }
+    out.method = methodPass.substr(0, colon);
+    out.password = methodPass.substr(colon + 1);
+    // hostport may include query
+    const std::size_t q = hostport.find(L'?');
+    std::wstring hp = q == std::wstring::npos ? hostport : hostport.substr(0, q);
+    std::wstring query = q == std::wstring::npos ? L"" : hostport.substr(q + 1);
+    std::wstring hostPart, portText = L"8388";
+    if (!hp.empty() && hp[0] == L'[') {
+        const std::size_t b = hp.find(L']');
+        hostPart = hp.substr(1, b - 1);
+        if (b + 2 <= hp.size()) portText = hp.substr(b + 2);
+    } else {
+        const std::size_t c = hp.rfind(L':');
+        if (c != std::wstring::npos) { hostPart = hp.substr(0, c); portText = hp.substr(c + 1); }
+        else hostPart = hp;
+    }
+    out.address = hostPart;
+    try { out.port = std::stoi(portText); } catch (...) { out.port = 8388; }
+    out.query = ParseQuery(query);
+    if (out.address.empty() || out.method.empty()) { error = L"Некорректная ссылка ss"; return false; }
+    return true;
+}
+
+bool ParseSocksLink(const std::wstring& link, Vless& out, std::wstring& error) {
+    out.protocol = L"socks";
+    std::wstring body = link;
+    // strip scheme
+    std::size_t schemeEnd = body.find(L"://");
+    if (schemeEnd == std::wstring::npos) { error = L"Некорректная ссылка socks"; return false; }
+    body = body.substr(schemeEnd + 3);
+    const std::size_t hash = body.find(L'#');
+    if (hash != std::wstring::npos) { out.remark = UrlDecode(body.substr(hash + 1)); body = body.substr(0, hash); }
+    const std::size_t q = body.find(L'?');
+    std::wstring authority = q == std::wstring::npos ? body : body.substr(0, q);
+    // user:pass@host:port
+    std::wstring userinfo;
+    std::wstring hostport = authority;
+    const std::size_t at = authority.find(L'@');
+    if (at != std::wstring::npos) {
+        userinfo = authority.substr(0, at);
+        hostport = authority.substr(at + 1);
+        const std::size_t c = userinfo.find(L':');
+        if (c != std::wstring::npos) { out.username = UrlDecode(userinfo.substr(0, c)); out.password = UrlDecode(userinfo.substr(c + 1)); }
+        else out.username = UrlDecode(userinfo);
+    }
+    std::wstring hostPart, portText = L"1080";
+    if (!hostport.empty() && hostport[0] == L'[') {
+        const std::size_t b = hostport.find(L']');
+        hostPart = hostport.substr(1, b - 1);
+        if (b + 2 <= hostport.size()) portText = hostport.substr(b + 2);
+    } else {
+        const std::size_t c = hostport.rfind(L':');
+        if (c != std::wstring::npos) { hostPart = hostport.substr(0, c); portText = hostport.substr(c + 1); }
+        else hostPart = hostport;
+    }
+    out.address = hostPart;
+    try { out.port = std::stoi(portText); } catch (...) { out.port = 1080; }
+    if (out.address.empty()) { error = L"Некорректная ссылка socks"; return false; }
+    return true;
+}
+
+bool ParseHttpLink(const std::wstring& link, Vless& out, std::wstring& error) {
+    out.protocol = L"http";
+    // reuse socks parser logic by treating http as proxy with host:port
+    std::wstring body = link;
+    std::size_t schemeEnd = body.find(L"://");
+    if (schemeEnd == std::wstring::npos) { error = L"Некорректная ссылка http"; return false; }
+    body = body.substr(schemeEnd + 3);
+    const std::size_t hash = body.find(L'#');
+    if (hash != std::wstring::npos) { out.remark = UrlDecode(body.substr(hash + 1)); body = body.substr(0, hash); }
+    const std::size_t q = body.find(L'?');
+    std::wstring authority = q == std::wstring::npos ? body : body.substr(0, q);
+    std::wstring userinfo;
+    std::wstring hostport = authority;
+    const std::size_t at = authority.find(L'@');
+    if (at != std::wstring::npos) {
+        userinfo = authority.substr(0, at);
+        hostport = authority.substr(at + 1);
+        const std::size_t c = userinfo.find(L':');
+        if (c != std::wstring::npos) { out.username = UrlDecode(userinfo.substr(0, c)); out.password = UrlDecode(userinfo.substr(c + 1)); }
+        else out.username = UrlDecode(userinfo);
+    }
+    std::wstring hostPart, portText = L"8080";
+    if (!hostport.empty() && hostport[0] == L'[') {
+        const std::size_t b = hostport.find(L']');
+        hostPart = hostport.substr(1, b - 1);
+        if (b + 2 <= hostport.size()) portText = hostport.substr(b + 2);
+    } else {
+        const std::size_t c = hostport.rfind(L':');
+        if (c != std::wstring::npos) { hostPart = hostport.substr(0, c); portText = hostport.substr(c + 1); }
+        else hostPart = hostport;
+    }
+    out.address = hostPart;
+    try { out.port = std::stoi(portText); } catch (...) { out.port = 8080; }
+    if (out.address.empty()) { error = L"Некорректная ссылка http"; return false; }
+    if (link.find(L"https://") == 0) out.query[L"tls"] = L"tls";
+    return true;
+}
+
+bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
+    const std::wstring link = Trim(raw);
+    const std::wstring lower = Lower(link);
+    std::wstring scheme;
+    if (lower.compare(0, 8, L"vless://") == 0) scheme = L"vless";
+    else if (lower.compare(0, 8, L"vmess://") == 0) scheme = L"vmess";
+    else if (lower.compare(0, 9, L"trojan://") == 0) scheme = L"trojan";
+    else if (lower.compare(0, 5, L"ss://") == 0) scheme = L"shadowsocks";
+    else if (lower.compare(0, 8, L"socks://") == 0 || lower.compare(0, 9, L"socks5://") == 0 ||
+             lower.compare(0, 10, L"socks5h://") == 0) scheme = L"socks";
+    else if (lower.compare(0, 7, L"http://") == 0 || lower.compare(0, 8, L"https://") == 0) scheme = L"http";
+    else {
+        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s)://, olcrtc:// и turnrelay://";
+        return false;
+    }
+    out.protocol = scheme;
+    if (scheme == L"vmess") return ParseVmessLink(link, out, error);
+    if (scheme == L"trojan") return ParseTrojanLink(link, out, error);
+    if (scheme == L"shadowsocks") return ParseShadowsocksLink(link, out, error);
+    if (scheme == L"socks") return ParseSocksLink(link, out, error);
+    if (scheme == L"http") return ParseHttpLink(link, out, error);
+    if (Lower(link).compare(0, 8, L"vless://") != 0) {
+        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s)://, olcrtc:// и turnrelay://";
+        return false;
+    }
+    out.protocol = L"vless";
     const std::wstring body = link.substr(8);
     const std::size_t hash = body.find(L'#');
     const std::wstring beforeFragment = body.substr(0, hash);
@@ -608,7 +925,8 @@ bool ParseProfile(const std::wstring& link, Vless& vless, Olcrtc& olcrtc,
         return ParseTurnrelay(link, turnrelay, error);
     }
     isOlcrtc = Lower(Trim(link)).compare(0, 9, L"olcrtc://") == 0;
-    return isOlcrtc ? ParseOlcrtc(link, olcrtc, error) : ParseVless(link, vless, error);
+    if (isOlcrtc) return ParseOlcrtc(link, olcrtc, error);
+    return ParseXray(link, vless, error);
 }
 
 std::wstring ProfileName(const std::wstring& link) {
@@ -641,8 +959,11 @@ std::wstring ProfileDetail(const std::wstring& link) {
     if (isOlcrtc) return L"olcrtc · " + olcrtc.provider + L" / " + olcrtc.transport;
     const std::wstring security = vless.query[L"security"];
     const std::wstring network = vless.query[L"type"];
-    return vless.address + L":" + std::to_wstring(vless.port) + L" · " +
-        Lower(security) + L"/" + Lower(network);
+    const std::wstring proto = vless.protocol.empty() ? L"vless" : vless.protocol;
+    if (proto == L"shadowsocks" || proto == L"socks" || proto == L"http")
+        return proto + L" В· " + vless.address + L":" + std::to_wstring(vless.port);
+    return proto + L" В· " + vless.address + L":" + std::to_wstring(vless.port) + L" В· " +
+        Lower(security.empty() ? (vless.query[L"security"].empty() ? L"none" : vless.query[L"security"]) : security) + L"/" + Lower(network.empty() ? L"tcp" : network);
 }
 
 Profile* FindProfile(const std::wstring& id) {
@@ -730,7 +1051,8 @@ std::wstring ProfileStateJson() {
             << L",\"subscriptionId\":"
             << (profile.subscriptionId.empty() ? L"null" : JsonQuote(profile.subscriptionId))
             << L",\"subscriptionName\":" << JsonQuote(subscriptionNames[profile.subscriptionId])
-            << L",\"type\":" << JsonQuote(isTurn ? L"turnrelay" : isOlcrtc ? L"olcrtc" : L"vless")
+            << L",\"type\":" << JsonQuote(isTurn ? L"turnrelay" : isOlcrtc ? L"olcrtc" :
+                (vless.protocol.empty() ? L"vless" : vless.protocol))
             << L",\"address\":" << JsonQuote(isTurn ? turn.server : isOlcrtc ? olcrtc.room : vless.address)
             << L",\"port\":" << (isOlcrtc ? 0 : vless.port)
             << L",\"network\":" << JsonQuote(isOlcrtc ? olcrtc.transport :
@@ -1162,14 +1484,50 @@ std::wstring BuildXrayConfig(const Vless* vless, int socksPort,
         }
         stream << L'}';
 
+const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protocol;
+
         std::wostringstream proxy;
-        proxy << L"{\"tag\":\"proxy\",\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":"
-            << JsonQuote(vless->address) << L",\"port\":" << vless->port
-            << L",\"users\":[{\"id\":" << JsonQuote(vless->id)
-            << L",\"encryption\":\"none\"";
-        if (!QueryValue(*vless, L"flow").empty())
-            proxy << L",\"flow\":" << JsonQuote(QueryValue(*vless, L"flow"));
-        proxy << L"}]}]},\"streamSettings\":" << stream.str() << L'}';
+        if (protocol == L"vless" || protocol == L"vmess") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"" << protocol
+                << L"\",\"settings\":{\"vnext\":[{\"address\":" << JsonQuote(vless->address)
+                << L",\"port\":" << vless->port << L",\"users\":[{";
+            if (protocol == L"vless") {
+                proxy << L"\"id\":" << JsonQuote(vless->id) << L",\"encryption\":\"none\"";
+                if (!QueryValue(*vless, L"flow").empty())
+                    proxy << L",\"flow\":" << JsonQuote(QueryValue(*vless, L"flow"));
+            } else {
+                proxy << L"\"id\":" << JsonQuote(vless->id) << L",\"alterId\":0,\"security\":\"auto\"";
+            }
+            proxy << L"}]}]},\"streamSettings\":" << stream.str() << L'}';
+        } else if (protocol == L"trojan") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"trojan\",\"settings\":{\"servers\":[{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port
+                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password)
+                << L"}]},\"streamSettings\":" << stream.str() << L'}';
+        } else if (protocol == L"shadowsocks") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"shadowsocks\",\"settings\":{\"servers\":[{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port
+                << L",\"method\":" << JsonQuote(vless->method.empty() ? L"chacha20-ietf-poly1305" : vless->method)
+                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password) << L"}]}}";
+        } else if (protocol == L"socks") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port;
+            if (!vless->username.empty() || !vless->password.empty()) {
+                proxy << L",\"users\":[{\"user\":" << JsonQuote(vless->username)
+                    << L",\"pass\":" << JsonQuote(vless->password) << L"}]";
+            }
+            proxy << L"}]},\"streamSettings\":" << stream.str() << L'}';
+        } else if (protocol == L"http") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"http\",\"settings\":{\"servers\":[{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port;
+            if (!vless->username.empty() || !vless->password.empty()) {
+                proxy << L",\"users\":[{\"user\":" << JsonQuote(vless->username)
+                    << L",\"pass\":" << JsonQuote(vless->password) << L"}]";
+            }
+            proxy << L"}]},\"streamSettings\":" << stream.str() << L'}';
+        } else {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"" << protocol << L"\",\"settings\":{}}";
+        }
         outbound = proxy.str();
     } else {
         std::wostringstream proxy;
@@ -1527,6 +1885,88 @@ int ProbeSocksLatency(int socksPort) {
         std::chrono::steady_clock::now() - started).count());
 }
 
+// Открывает сокет к локальному SOCKS5 и делает CONNECT к цели. Возвращает готовый к обмену сокет.
+SOCKET OpenSocksSocket(int port) {
+    static const bool winsockReady = []() {
+        WSADATA data = {};
+        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    if (!winsockReady) return INVALID_SOCKET;
+    SOCKET socketHandle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (socketHandle == INVALID_SOCKET) return INVALID_SOCKET;
+    DWORD timeout = 5000;
+    setsockopt(socketHandle, SOL_SOCKET, SO_RCVTIMEO,
+        reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(socketHandle, SOL_SOCKET, SO_SNDTIMEO,
+        reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    sockaddr_in proxy = {};
+    proxy.sin_family = AF_INET;
+    proxy.sin_port = htons(static_cast<u_short>(port));
+    proxy.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(socketHandle, reinterpret_cast<sockaddr*>(&proxy), sizeof(proxy)) != 0) {
+        closesocket(socketHandle);
+        return INVALID_SOCKET;
+    }
+    const char hello[] = { 5, 1, 0 };
+    char helloReply[2] = {};
+    if (!SendExact(socketHandle, hello, sizeof(hello)) ||
+        !ReceiveExact(socketHandle, helloReply, sizeof(helloReply)) ||
+        helloReply[0] != 5 || helloReply[1] != 0) {
+        closesocket(socketHandle);
+        return INVALID_SOCKET;
+    }
+    const std::string host = "connectivitycheck.gstatic.com";
+    std::vector<char> request = { 5, 1, 0, 3, static_cast<char>(host.size()) };
+    request.insert(request.end(), host.begin(), host.end());
+    request.push_back(0);
+    request.push_back(80);
+    if (!SendExact(socketHandle, request.data(), static_cast<int>(request.size()))) {
+        closesocket(socketHandle);
+        return INVALID_SOCKET;
+    }
+    char reply[4] = {};
+    if (!ReceiveExact(socketHandle, reply, sizeof(reply)) ||
+        reply[0] != 5 || reply[1] != 0) {
+        closesocket(socketHandle);
+        return INVALID_SOCKET;
+    }
+    int remaining = reply[3] == 1 ? 6 : reply[3] == 4 ? 18 : 0;
+    if (reply[3] == 3) {
+        char length = 0;
+        if (!ReceiveExact(socketHandle, &length, 1)) {
+            closesocket(socketHandle);
+            return INVALID_SOCKET;
+        }
+        remaining = static_cast<unsigned char>(length) + 2;
+    }
+    char addressAndPort[258] = {};
+    if (!remaining || !ReceiveExact(socketHandle, addressAndPort, remaining)) {
+        closesocket(socketHandle);
+        return INVALID_SOCKET;
+    }
+    return socketHandle;
+}
+
+// Делает один HTTP-запрос через уже открытый сокет, возвращает отклик в мс или -1.
+int MeasureOnSocket(SOCKET socketHandle) {
+    const auto started = std::chrono::steady_clock::now();
+    const char http[] = "GET /generate_204 HTTP/1.1\r\nHost: connectivitycheck.gstatic.com\r\nConnection: keep-alive\r\n\r\n";
+    if (!SendExact(socketHandle, http, sizeof(http) - 1)) {
+        return -1;
+    }
+    std::string response;
+    char buffer[512];
+    while (response.find("\r\n") == std::string::npos && response.size() < 4096) {
+        const int count = recv(socketHandle, buffer, sizeof(buffer), 0);
+        if (count <= 0) break;
+        response.append(buffer, count);
+    }
+    if (response.find("HTTP/1.1 204") != 0 && response.find("HTTP/1.0 204") != 0)
+        return -1;
+    return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started).count());
+}
+
 void QueuePingEvent(PingEvent event) {
     if (g_shuttingDown.load()) return;
     {
@@ -1617,21 +2057,37 @@ bool ProbeProfile(const Profile& profile, unsigned index, int& latency, std::wst
         return false;
     }
 
-    ProbeSocksLatency(port);
-    std::vector<int> measurements;
-    for (int attempt = 0; attempt < 2 && !g_cancelPing.load(); ++attempt) {
-        const int measured = ProbeSocksLatency(port);
-        if (measured >= 0) measurements.push_back(measured);
-    }
-    cleanup();
-    if (g_cancelPing.load()) return false;
-    if (measurements.empty()) {
-        error = L"Не удалось получить ответ от сервера проверки";
+    const SOCKET sock = OpenSocksSocket(port);
+    if (sock == INVALID_SOCKET) {
+        error = L"Не удалось открыть SOCKS-соединение для проверки";
+        cleanup();
         return false;
     }
-    int sum = 0;
-    for (int measured : measurements) sum += measured;
-    latency = sum / static_cast<int>(measurements.size());
+
+    int warmup = -1;
+    for (int attempt = 0; attempt < 3 && !g_cancelPing.load(); ++attempt) {
+        const int measured = MeasureOnSocket(sock);
+        if (measured >= 0) { warmup = measured; break; }
+        if (attempt < 2) Sleep(300);
+    }
+    if (g_cancelPing.load()) { closesocket(sock); cleanup(); return false; }
+    if (warmup < 0) { closesocket(sock); cleanup(); error = L"Не удалось прогреть соединение"; return false; }
+
+    std::vector<int> measurements;
+    for (int attempt = 0; attempt < 2 && !g_cancelPing.load(); ++attempt) {
+        const int measured = MeasureOnSocket(sock);
+        if (measured >= 0) measurements.push_back(measured);
+        else break;
+    }
+    closesocket(sock);
+    cleanup();
+
+    if (g_cancelPing.load()) return false;
+    if (measurements.empty()) {
+        latency = warmup;
+    } else {
+        latency = *std::min_element(measurements.begin(), measurements.end());
+    }
     return true;
 }
 
@@ -1774,19 +2230,28 @@ void StartLatencyProbe() {
     const int port = (isOlcrtc || IsTurnrelayLink(active->link)) ? 10808 : 10809;
     const std::uint64_t generation = ++g_latencyGeneration;
     if (!StartManagedWorker([generation, port]() {
+        const SOCKET sock = OpenSocksSocket(port);
+        int warmup = -1;
         std::vector<int> measurements;
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            const int measured = ProbeSocksLatency(port);
-            if (measured >= 0) measurements.push_back(measured);
+        if (sock != INVALID_SOCKET) {
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                const int measured = MeasureOnSocket(sock);
+                if (measured >= 0) { warmup = measured; break; }
+                Sleep(300);
+            }
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const int measured = MeasureOnSocket(sock);
+                if (measured >= 0) measurements.push_back(measured);
+                else break;
+            }
+            closesocket(sock);
         }
         LatencyResult result;
         result.generation = generation;
         if (!measurements.empty()) {
-            int sum = 0;
-            for (int measured : measurements) sum += measured;
-            result.latency = sum / static_cast<int>(measurements.size());
+            result.latency = *std::min_element(measurements.begin(), measurements.end());
         } else {
-            result.latency = -1;
+            result.latency = warmup;
         }
         QueueLatencyResult(result);
     }, error)) {
@@ -1806,6 +2271,7 @@ void HandleLatencyResults() {
         if (result.generation != g_latencyGeneration.load()) continue;
         g_latencyProbeInFlight = false;
         g_latency = result.latency < 0 ? 0 : result.latency;
+        if (!g_activeId.empty()) g_pingResults[g_activeId] = result.latency;
         NotifyState(g_vpnState, result.latency < 0
             ? L"Не удалось измерить задержку" : g_lastMessage);
         NotifyProfiles();
@@ -2324,8 +2790,11 @@ ParsedSubscription ParseSubscriptionText(const std::wstring& raw) {
         }
         link = Trim(link);
         if (!link.empty() && known.insert(link).second) {
-            if (schemes[index].scheme == L"vless" || schemes[index].scheme == L"olcrtc" ||
-                schemes[index].scheme == L"turnrelay") {
+            if (schemes[index].scheme == L"vless" || schemes[index].scheme == L"vmess" ||
+                schemes[index].scheme == L"trojan" || schemes[index].scheme == L"ss" ||
+                schemes[index].scheme == L"socks" || schemes[index].scheme == L"socks5" ||
+                schemes[index].scheme == L"http" || schemes[index].scheme == L"https" ||
+                schemes[index].scheme == L"olcrtc" || schemes[index].scheme == L"turnrelay") {
                 ParsedSubscriptionLink parsedLink = { link, schemes[index].scheme, localName };
                 if (parsedLink.name.empty()) parsedLink.name = ProfileName(link);
                 parsed.supported.push_back(std::move(parsedLink));
@@ -3447,6 +3916,104 @@ std::wstring ApplySplitChange(const std::wstring& previousKey) {
     return L"{\"ok\":true,\"reconnecting\":" + JsonBool(posted) + L"}";
 }
 
+std::wstring Base64EncodeBytes(const uint8_t* data, DWORD len) {
+    if (!data || len == 0) return L"";
+    DWORD chars = 0;
+    if (!CryptBinaryToStringW(data, len, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &chars))
+        return L"";
+    std::wstring result(chars, L'\0');
+    if (!CryptBinaryToStringW(data, len, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, &result[0], &chars))
+        return L"";
+    while (!result.empty() && result.back() == L'\0') result.pop_back();
+    return result;
+}
+
+// Извлекает иконку из .exe и возвращает data:image/bmp;base64,... URL.
+std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 28) {
+    HICON hIcon = nullptr;
+
+    // Сначала пробуем иконку оболочки (читаем файл, чтобы получить уникальную иконку этого EXE).
+    SHFILEINFOW shfi = {};
+    if (SHGetFileInfoW(exePath.c_str(), 0, &shfi, sizeof(shfi),
+            SHGFI_ICON | SHGFI_LARGEICON)) {
+        hIcon = shfi.hIcon;
+    }
+
+    // Fallback: иконка из ресурса самого файла.
+    if (!hIcon) {
+        HICON hLarge = nullptr, hSmall = nullptr;
+        if (ExtractIconExW(exePath.c_str(), 0, &hLarge, &hSmall, 1) > 0)
+            hIcon = hLarge ? hLarge : hSmall;
+        if (hSmall && hSmall != hIcon) DestroyIcon(hSmall);
+    }
+    if (!hIcon) return L"";
+
+    HDC hdcScreen = GetDC(nullptr);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size; // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    HBITMAP hbm = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HBITMAP hbmOld = (HBITMAP)SelectObject(hdcMem, hbm);
+
+    // Белый фон; DrawIconEx наложит иконку сверху.
+    std::memset(bits, 0xFF, static_cast<size_t>(size) * size * 4);
+
+    DrawIconEx(hdcMem, 0, 0, hIcon, size, size, 0, nullptr, DI_NORMAL);
+
+    SelectObject(hdcMem, hbmOld);
+    DeleteDC(hdcMem);
+    ReleaseDC(nullptr, hdcScreen);
+    DestroyIcon(hIcon);
+
+    const uint32_t rowSize = static_cast<uint32_t>((size * 32 + 31) / 32) * 4;
+    const uint32_t imageSize = rowSize * size;
+
+    const uint32_t headerSize = 14 + sizeof(BITMAPV4HEADER);
+    std::vector<uint8_t> bmp;
+    bmp.reserve(headerSize + imageSize);
+
+    bmp.push_back('B'); bmp.push_back('M');
+    uint32_t bfSize = headerSize + imageSize;
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((bfSize >> (i * 8)) & 0xFF));
+    for (int i = 0; i < 4; ++i) bmp.push_back(0);
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((headerSize >> (i * 8)) & 0xFF));
+
+    uint32_t biSize = sizeof(BITMAPV4HEADER);
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biSize >> (i * 8)) & 0xFF));
+    int32_t biWidth = size;
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biWidth >> (i * 8)) & 0xFF));
+    int32_t biHeight = -size;
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biHeight >> (i * 8)) & 0xFF));
+    bmp.push_back(1); bmp.push_back(0);
+    bmp.push_back(32); bmp.push_back(0);
+    uint32_t biCompression = BI_BITFIELDS;
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biCompression >> (i * 8)) & 0xFF));
+    uint32_t biSizeImage = imageSize;
+    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biSizeImage >> (i * 8)) & 0xFF));
+    for (int i = 0; i < 16; ++i) bmp.push_back(0);
+
+    uint32_t masks[4] = { 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000 };
+    for (uint32_t m : masks)
+        for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((m >> (i * 8)) & 0xFF));
+
+    for (size_t i = 0; i < sizeof(BITMAPV4HEADER) - 40 - 16; ++i) bmp.push_back(0);
+
+    const uint8_t* src = static_cast<const uint8_t*>(bits);
+    for (int y = 0; y < size; ++y)
+        bmp.insert(bmp.end(), src + (size - 1 - y) * rowSize, src + (size - 1 - y) * rowSize + rowSize);
+
+    DeleteObject(hbm);
+
+    return L"data:image/bmp;base64," + Base64EncodeBytes(bmp.data(), static_cast<DWORD>(bmp.size()));
+}
+
 std::wstring ListRunningProcessesJson(bool includeSystem, const std::wstring& query) {
     struct Entry { std::wstring path, name, lowerName; };
     std::vector<Entry> entries;
@@ -3586,7 +4153,7 @@ public:
             { L"removeSubscription", 24 }, { L"checkUpdate", 25 }, { L"startUpdate", 26 },
             { L"cancelUpdate", 27 }, { L"installUpdate", 28 },
             { L"setConnectionMode", 29 }, { L"browseExecutable", 30 },
-            { L"setHwidEnabled", 31 }, { L"hwidEnabled", 32 }, { L"getHwid", 33 }
+            { L"setHwidEnabled", 31 }, { L"hwidEnabled", 32 }, { L"getHwid", 33 }, { L"getAppIcon", 34 }
         };
         for (UINT i = 0; i < count; ++i) {
             ids[i] = DISPID_UNKNOWN;
@@ -3765,6 +4332,11 @@ public:
         case 33:
             SetReturnString(result, g_hwid);
             break;
+        case 34: {
+            const std::wstring exePath = GetArgumentString(params, 0);
+            SetReturnString(result, ExtractIconDataUrl(exePath));
+            break;
+        }
         case 17:
             SetReturnString(result, g_xrayVersion);
             break;
