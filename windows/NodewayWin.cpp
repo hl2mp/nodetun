@@ -7,6 +7,16 @@
 #include <ws2tcpip.h>
 #include <tlhelp32.h>
 #include <shobjidl.h>
+#include <dwmapi.h>
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
 #include <wrl.h>
 #include <WebView2.h>
 
@@ -173,6 +183,7 @@ struct ManagedWorker {
 };
 
 HWND g_window = nullptr;
+void ApplyTitleBarTheme();
 HANDLE g_singleInstanceMutex = nullptr;
 std::wstring g_initialImportUrl;
 ComPtr<ICoreWebView2Controller> g_controller;
@@ -4243,6 +4254,7 @@ public:
             g_theme = GetArgumentString(params, 0);
             if (g_theme != L"light" && g_theme != L"dark" && g_theme != L"system") g_theme = L"system";
             SaveStore();
+            ApplyTitleBarTheme();
             ExecuteScript(L"window.onThemeMode&&window.onThemeMode(" + JsonQuote(g_theme) + L");");
             break;
         case 10: {
@@ -4443,6 +4455,17 @@ bool IsDarkUi() {
             L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
         return false;
     return value == 0;
+}
+
+void ApplyTitleBarTheme() {
+    if (!g_window) return;
+    const bool dark = IsDarkUi();
+    const COLORREF caption = dark ? RGB(32, 32, 32) : RGB(243, 243, 243);
+    const COLORREF text = dark ? RGB(255, 255, 255) : RGB(32, 32, 32);
+    const COLORREF border = caption;
+    DwmSetWindowAttribute(g_window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+    DwmSetWindowAttribute(g_window, DWMWA_TEXT_COLOR, &text, sizeof(text));
+    DwmSetWindowAttribute(g_window, DWMWA_BORDER_COLOR, &border, sizeof(border));
 }
 
 // Same values as --bg-mica / --text-* / --accent / --status-error in code.html.
@@ -4716,6 +4739,7 @@ HRESULT InitializeWebView(HWND window) {
                                         if (g_theme != L"system")
                                             ExecuteScript(L"window.setUiMode&&window.setUiMode(" + JsonQuote(g_theme) + L");");
                                         ExecuteScript(L"window.onThemeMode&&window.onThemeMode(" + JsonQuote(g_theme) + L");");
+                                        ApplyTitleBarTheme();
                                         if (g_uiShown) return S_OK;
                                         if (!success) {
                                             ShowUi(); // let the user see the browser error page
@@ -4828,6 +4852,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             }
             return TRUE;
         }
+        break;
+    case WM_SETTINGCHANGE:
+        if (lParam && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0)
+            ApplyTitleBarTheme();
         break;
     case WM_DPICHANGED: {
         const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
@@ -5029,6 +5057,7 @@ int RunApplication(HINSTANCE instance) {
         MulDiv(1120, initialDpi, 96), MulDiv(760, initialDpi, 96),
         nullptr, nullptr, instance, nullptr);
     if (!g_window) return 1;
+    ApplyTitleBarTheme();
     ChangeWindowMessageFilterEx(g_window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     SetTimer(g_window, SUBSCRIPTION_TIMER, 60000, nullptr);
     SetTimer(g_window, SPLASH_TIMER, 90, nullptr);
