@@ -315,31 +315,7 @@
     }
 
     /* Fluent Card */
-    .win-card {
-      background: var(--surface-card);
-      border: 1px solid var(--border-card);
-      border-radius: var(--r-card);
-      box-shadow: var(--elevation-card);
-      overflow: hidden;
-      margin-bottom: 16px;
-    }
-    .win-card-header {
-      padding: 16px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    .win-card-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-primary);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    /* Main VPN Connection Control Card */
+/* Main VPN Connection Control Card */
     .connection-card {
       background: var(--surface-card);
       border: 1px solid var(--border-card);
@@ -555,12 +531,13 @@
       overflow: hidden;
       white-space: nowrap;
     }
-    .profile-name-text {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+     .profile-name-text {
+       min-width: 0;
+       overflow: hidden;
+       text-overflow: ellipsis;
+       white-space: nowrap;
+       font-variant-emoji: emoji;
+     }
     .country-flag {
       width: 18px;
       height: 13.5px;
@@ -568,20 +545,15 @@
       object-fit: cover;
       border-radius: 2px;
     }
-    .dialog-title.profile-name-content,
-    .profile-name-preview {
+.dialog-title.profile-name-content {
       display: flex;
       align-items: center;
       gap: 3px;
       min-width: 0;
     }
-    .profile-name-preview {
-      min-height: 18px;
-      margin-top: 6px;
-      color: var(--text-secondary);
-      font-size: 12px;
+    .dialog-title.profile-name-content .country-flag {
+      transform: translateY(2px);
     }
-    .profile-name-preview:empty { display: none; }
     .profile-active-tag {
       font-size: 11px;
       font-weight: 600;
@@ -764,7 +736,7 @@
     .log-line.error { color: #ff858d; }
     .log-line.xray { color: #8bb3e8; }
     .log-line.olcrtc { color: #84d6ab; }
-    .log-line.turnrelay, .log-line.turnrelay-ping { color: #d6b384; }
+    .log-line.turnrelay { color: #d6b384; }
 
     /* =========================================================
        Windows 11 Dialogs & Flyouts
@@ -835,9 +807,27 @@
       color: var(--text-secondary);
       margin-bottom: 6px;
     }
+.fluent-input[contenteditable="true"] {
+      min-height: 34px;
+      height: auto;
+      line-height: 20px;
+      padding: 7px 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      outline: none;
+      overflow-y: auto;
+      max-height: 80px;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .fluent-input[contenteditable="true"]:empty::before {
+      content: attr(data-placeholder);
+      color: var(--text-disabled);
+      pointer-events: none;
+    }
     .fluent-input, .fluent-select {
       width: 100%;
-      height: 34px;
       padding: 6px 10px;
       border-radius: var(--r-control);
       background: var(--input-bg);
@@ -845,6 +835,7 @@
       border-bottom: 2px solid var(--border-default);
       color: var(--text-primary);
       font-size: 13px;
+      font-variant-emoji: emoji;
       transition: all 0.15s;
     }
     .fluent-input:focus, .fluent-select:focus {
@@ -978,15 +969,8 @@
       to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
     }
 
-    /* Фокус с клавиатуры */
-    button:focus-visible, [tabindex]:focus-visible, input:focus-visible, select:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-    input:focus-visible, select:focus-visible { outline-offset: 0; }
-
     /* Выделение текста там, где его имеет смысл копировать */
-    input, select, .log-body, .detail-row .v, .settings-value, .update-info { user-select: text; }
+    input, select, [contenteditable="true"], .log-body, .detail-row .v, .settings-value, .update-info { user-select: text; }
 
     /* Тонкие полосы прокрутки в стиле Fluent */
     ::-webkit-scrollbar { width: 12px; height: 12px; }
@@ -1002,6 +986,7 @@
     .win-btn:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
     .win-btn.sm { padding: 3px 9px; font-size: 12px; gap: 5px; }
     .win-btn.icon-only svg { width: 16px; height: 16px; }
+    #addBtn svg { transform: translateY(2px); }
     .win-btn.danger-ghost { color: var(--status-error); }
     .win-btn.danger-ghost:hover { background: var(--status-error-bg); }
     .spinner {
@@ -1458,10 +1443,9 @@
     <div class="dialog-body" id="editBody">
       <div class="notice" id="subWarning" hidden>Профиль из подписки. При её обновлении изменения будут перезаписаны.</div>
 
-      <div class="fluent-field">
-        <label class="fluent-label" for="editName">Название</label>
-        <input type="text" id="editName" class="fluent-input" placeholder="Сервер 1">
-        <div class="profile-name-preview" id="editNamePreview" aria-live="polite"></div>
+<div class="fluent-field">
+        <label class="fluent-label">Название</label>
+        <div id="editName" class="fluent-input" contenteditable="true" role="textbox" tabindex="0" spellcheck="false" data-placeholder="Сервер 1"></div>
       </div>
 
       <div class="protocol-tabs">
@@ -1710,8 +1694,8 @@
         symbol.codePointAt(0) - 0x1F1E6 + 65,
         symbol.codePointAt(2) - 0x1F1E6 + 65
       ).toLowerCase();
-      const flag = h('img', 'country-flag');
-      flag.src = 'flags/' + code + '.svg';
+       const flag = h('img', 'country-flag');
+       flag.src = 'https://nodeway.local/flags/' + code + '.svg';
       flag.alt = symbol;
       flag.title = code.toUpperCase();
       flag.draggable = false;
@@ -2377,8 +2361,23 @@
 
   /* ================= Редактор профиля ================= */
   const F = id => $(id);
-  const val = id => F(id).value.trim();
-  const setVal = (id, v) => { F(id).value = v == null ? '' : v; };
+const val = id => {
+    const el = F(id);
+    if (!el) return '';
+    if (el.isContentEditable) return getRawText(el).trim();
+    return el.value != null ? String(el.value).trim() : '';
+  };
+  const setVal = (id, v) => {
+    const el = F(id);
+    if (!el) return;
+    const value = v == null ? '' : v;
+    if (el.isContentEditable) {
+      if (id === 'editName') renderEditNameValue(value);
+      else el.textContent = value;
+    } else {
+      el.value = value;
+    }
+  };
   let editingProfileId = null;
   let currentScheme = 'vless';
   let vlessExtra = {};
@@ -2813,14 +2812,7 @@
     return '';
   }
 
-  function updateEditNamePreview() {
-    const preview = F('editNamePreview');
-    clear(preview);
-    const name = val('editName');
-    if (name) appendProfileName(preview, name);
-  }
-
-  function openEditModal(profileId) {
+function openEditModal(profileId) {
     closeOverlays();
     editingProfileId = profileId;
     const p = profileById(profileId);
@@ -2828,8 +2820,7 @@
     clearEditFields();
     F('editModalTitle').textContent = p ? 'Редактирование профиля' : 'Новый профиль';
     F('subWarning').hidden = !(p && p.fromSubscription);
-    setVal('editName', p ? p.name : '');
-    updateEditNamePreview();
+setVal('editName', p ? p.name : '');
     setScheme(p && (p.type === 'olcrtc' || p.type === 'turnrelay') ? p.type : 'vless');
     if (p) parseLinkToFields(p.link);
     updateXrayProtocolFields();
@@ -3142,7 +3133,139 @@
   }
 
   /* ================= Обработчики ================= */
-  F('editName').addEventListener('input', updateEditNamePreview);
+const editNameEl = F('editName');
+  function getRawText(el) {
+    if (!el) return '';
+    if (!el.isContentEditable) return el.value != null ? String(el.value) : '';
+    let text = '';
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) text += node.textContent;
+      else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.classList && node.classList.contains('country-flag')) text += (node.alt || '');
+        else for (const c of node.childNodes) walk(c);
+      }
+    };
+    for (const c of el.childNodes) walk(c);
+    return text;
+  }
+  function rawSubtreeLength(node) {
+    if (!node) return 0;
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent.length;
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.classList && node.classList.contains('country-flag')) return (node.alt || '').length;
+      let n = 0;
+      for (const c of node.childNodes) n += rawSubtreeLength(c);
+      return n;
+    }
+    return 0;
+  }
+  function getRawCaretOffset(root) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    if (!root.contains(range.startContainer)) return null;
+    let offset = 0;
+    let found = false;
+    function walk(node) {
+      if (found) return;
+      if (node === range.startContainer) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          offset += range.startOffset;
+        } else {
+          for (let i = 0; i < range.startOffset && i < node.childNodes.length; i++) {
+            offset += rawSubtreeLength(node.childNodes[i]);
+          }
+        }
+        found = true;
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        offset += node.textContent.length;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.classList && node.classList.contains('country-flag')) {
+          offset += (node.alt || '').length;
+          return;
+        }
+        for (const c of node.childNodes) walk(c);
+      }
+    }
+    for (const c of root.childNodes) walk(c);
+    return found ? offset : null;
+  }
+  function renderEditNameValue(value) {
+    const el = F('editName');
+    el.innerHTML = '';
+    appendProfileName(el, value == null ? '' : value);
+  }
+  function findCaretPosition(root, target) {
+    let remaining = target;
+    let result = null;
+    function walk(node) {
+      if (result) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = node.textContent.length;
+        if (remaining <= len) {
+          result = { type: 'text', node, offset: remaining };
+          remaining = 0;
+        } else {
+          remaining -= len;
+        }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.classList && node.classList.contains('country-flag')) {
+          const len = (node.alt || '').length;
+          if (remaining <= len) {
+            result = { type: 'after', node };
+            remaining = 0;
+          } else {
+            remaining -= len;
+          }
+        } else {
+          for (const c of node.childNodes) walk(c);
+        }
+      }
+    }
+    for (const c of root.childNodes) walk(c);
+    if (!result) result = { type: 'end' };
+    return result;
+  }
+  function setRawCaretOffset(root, target) {
+    if (target == null) return;
+    const pos = findCaretPosition(root, target);
+    const range = document.createRange();
+    const sel = window.getSelection();
+    if (pos.type === 'text') {
+      range.setStart(pos.node, Math.max(0, Math.min(pos.offset, pos.node.textContent.length)));
+      range.collapse(true);
+    } else if (pos.type === 'after') {
+      range.setStartAfter(pos.node);
+      range.collapse(true);
+    } else {
+      range.selectNodeContents(root);
+      range.collapse(false);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  let renderingEditName = false;
+  function normalizeEditName() {
+    if (renderingEditName) return;
+    const el = F('editName');
+    const raw = getRawText(el);
+    const caret = getRawCaretOffset(el);
+    renderingEditName = true;
+    renderEditNameValue(raw);
+    setRawCaretOffset(el, caret == null ? raw.length : caret);
+renderingEditName = false;
+  }
+  editNameEl.addEventListener('input', normalizeEditName);
+  editNameEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); }
+  });
+  editNameEl.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+    document.execCommand('insertText', false, text.replace(/\r?\n/g, ' '));
+  });
   el.selectedPingBtn.onclick = checkSelectedProfile;
   el.powerBtn.onclick = () => {
     if (state === 'connected') { call('requestDisconnect'); return; }
