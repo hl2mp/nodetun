@@ -496,6 +496,7 @@ bool ParseVmessLink(const std::wstring& link, Vless& out, std::wstring& error) {
             out.query[L"type"] = get(L"net");
             if (out.query[L"type"].empty()) out.query[L"type"] = L"tcp";
             out.query[L"security"] = get(L"tls");
+            out.query[L"scy"] = get(L"scy");
             if (out.query[L"security"] == L"tls") out.query[L"security"] = L"tls";
             else if (out.query[L"security"].empty()) out.query[L"security"] = L"none";
             out.query[L"sni"] = get(L"sni");
@@ -705,7 +706,7 @@ bool ParseHttpLink(const std::wstring& link, Vless& out, std::wstring& error) {
     out.address = hostPart;
     try { out.port = std::stoi(portText); } catch (...) { out.port = 8080; }
     if (out.address.empty()) { error = L"Некорректная ссылка http"; return false; }
-    if (link.find(L"https://") == 0) out.query[L"tls"] = L"tls";
+    if (link.find(L"https://") == 0) out.query[L"security"] = L"tls";
     return true;
 }
 
@@ -789,14 +790,13 @@ bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
     std::wstring& network = out.query[L"type"];
     if (network.empty()) network = L"tcp";
     network = Lower(network);
-    if (network == L"h2" || network == L"http") {
+    if (network == L"h2" || network == L"http" || network == L"splithttp")
         network = L"xhttp";
-        std::wstring& mode = out.query[L"mode"];
-        if (mode.empty()) mode = L"stream-one";
-    }
-    if (network == L"splithttp") network = L"xhttp";
+    if (network == L"raw") network = L"tcp";
+    if (network == L"websocket") network = L"ws";
+    if (network == L"mkcp") network = L"kcp";
     const wchar_t* supportedNetworks[] = {
-        L"tcp", L"ws", L"grpc", L"httpupgrade", L"xhttp"
+        L"tcp", L"ws", L"grpc", L"httpupgrade", L"xhttp", L"kcp"
     };
     if (std::find_if(std::begin(supportedNetworks), std::end(supportedNetworks),
         [&](const wchar_t* value) { return network == value; }) == std::end(supportedNetworks)) {
@@ -809,6 +809,15 @@ bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
     if (security == L"xtls") security = L"tls";
     if (security != L"none" && security != L"tls" && security != L"reality") {
         error = L"Тип защиты VLESS не поддерживается";
+        return false;
+    }
+    if (security == L"reality" && network != L"tcp" && network != L"grpc" && network != L"xhttp") {
+        error = L"REALITY поддерживается только с RAW/TCP, gRPC и XHTTP";
+        return false;
+    }
+    if (!out.query[L"flow"].empty() &&
+        (network != L"tcp" || (security != L"tls" && security != L"reality"))) {
+        error = L"VLESS flow поддерживается только с RAW/TCP и TLS";
         return false;
     }
     return true;
@@ -1440,10 +1449,17 @@ std::wstring BuildXrayConfig(const Vless* vless, int socksPort,
     const bool splitAllow = split && !socksOnly && split->mode == L"allow" && !split->apps.empty();
     std::wstring outbound;
     if (vless) {
-        const std::wstring network = Lower(QueryValue(*vless, L"type", L"tcp"));
+        std::wstring network = Lower(QueryValue(*vless, L"type", L"tcp"));
+        if (network == L"raw") network = L"tcp";
+        if (network == L"websocket") network = L"ws";
+        if (network == L"kcp") network = L"mkcp";
+        if (network == L"splithttp" || network == L"h2" || network == L"http") network = L"xhttp";
+        const std::wstring method = network == L"tcp" ? L"raw" :
+            network == L"ws" ? L"websocket" :
+            network == L"kcp" ? L"mkcp" : network;
         const std::wstring security = Lower(QueryValue(*vless, L"security", L"none"));
         std::wostringstream stream;
-        stream << L"{\"network\":" << JsonQuote(network) << L",\"security\":" << JsonQuote(security);
+        stream << L"{\"method\":" << JsonQuote(method) << L",\"security\":" << JsonQuote(security);
         if (security == L"tls") {
             stream << L",\"tlsSettings\":{\"serverName\":" << JsonQuote(QueryValue(*vless, L"sni", vless->address))
                 << L",\"allowInsecure\":" << JsonBool(QueryValue(*vless, L"allowInsecure") == L"1" ||
@@ -1492,58 +1508,59 @@ std::wstring BuildXrayConfig(const Vless* vless, int socksPort,
         } else if (network == L"httpupgrade") {
             stream << L",\"httpupgradeSettings\":{\"path\":" << JsonQuote(QueryValue(*vless, L"path", L"/"))
                 << L",\"host\":" << JsonQuote(QueryValue(*vless, L"host")) << L'}';
+        } else if (network == L"mkcp") {
+            stream << L",\"kcpSettings\":{}";
         }
         stream << L'}';
 
 const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protocol;
 
         std::wostringstream proxy;
-        if (protocol == L"vless" || protocol == L"vmess") {
-            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"" << protocol
-                << L"\",\"settings\":{\"vnext\":[{\"address\":" << JsonQuote(vless->address)
-                << L",\"port\":" << vless->port << L",\"users\":[{";
-            if (protocol == L"vless") {
-                proxy << L"\"id\":" << JsonQuote(vless->id) << L",\"encryption\":\"none\"";
-                if (!QueryValue(*vless, L"flow").empty())
-                    proxy << L",\"flow\":" << JsonQuote(QueryValue(*vless, L"flow"));
-            } else {
-                proxy << L"\"id\":" << JsonQuote(vless->id) << L",\"alterId\":0,\"security\":\"auto\"";
-            }
-            proxy << L"}]}]},\"streamSettings\":" << stream.str() << L'}';
+        if (protocol == L"vless") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"vless\",\"settings\":{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port
+                << L",\"id\":" << JsonQuote(vless->id)
+                << L",\"encryption\":" << JsonQuote(QueryValue(*vless, L"encryption", L"none"));
+            if (!QueryValue(*vless, L"flow").empty())
+                proxy << L",\"flow\":" << JsonQuote(QueryValue(*vless, L"flow"));
+            proxy << L"},\"streamSettings\":" << stream.str() << L'}';
+        } else if (protocol == L"vmess") {
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"vmess\",\"settings\":{\"address\":"
+                << JsonQuote(vless->address) << L",\"port\":" << vless->port
+                << L",\"id\":" << JsonQuote(vless->id)
+                << L",\"security\":" << JsonQuote(QueryValue(*vless, L"scy", L"auto"))
+                << L"},\"streamSettings\":" << stream.str() << L'}';
         } else if (protocol == L"trojan") {
-            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"trojan\",\"settings\":{\"servers\":[{\"address\":"
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"trojan\",\"settings\":{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port
                 << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password)
-                << L"}]},\"streamSettings\":" << stream.str() << L'}';
+                << L"},\"streamSettings\":" << stream.str() << L'}';
         } else if (protocol == L"shadowsocks") {
-            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"shadowsocks\",\"settings\":{\"servers\":[{\"address\":"
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"shadowsocks\",\"settings\":{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port
                 << L",\"method\":" << JsonQuote(vless->method.empty() ? L"chacha20-ietf-poly1305" : vless->method)
-                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password) << L"}]},\"streamSettings\":" << stream.str() << L'}';
+                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password)
+                << L"},\"streamSettings\":" << stream.str() << L'}';
         } else if (protocol == L"socks") {
-            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":"
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port;
-            if (!vless->username.empty() || !vless->password.empty()) {
-                proxy << L",\"users\":[{\"user\":" << JsonQuote(vless->username)
-                    << L",\"pass\":" << JsonQuote(vless->password) << L"}]";
-            }
-            proxy << L"}]},\"streamSettings\":" << stream.str() << L'}';
+            if (!vless->username.empty()) proxy << L",\"user\":" << JsonQuote(vless->username);
+            if (!vless->password.empty()) proxy << L",\"pass\":" << JsonQuote(vless->password);
+            proxy << L"},\"streamSettings\":" << stream.str() << L'}';
         } else if (protocol == L"http") {
-            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"http\",\"settings\":{\"servers\":[{\"address\":"
+            proxy << L"{\"tag\":\"proxy\",\"protocol\":\"http\",\"settings\":{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port;
-            if (!vless->username.empty() || !vless->password.empty()) {
-                proxy << L",\"users\":[{\"user\":" << JsonQuote(vless->username)
-                    << L",\"pass\":" << JsonQuote(vless->password) << L"}]";
-            }
-            proxy << L"}]},\"streamSettings\":" << stream.str() << L'}';
+            if (!vless->username.empty()) proxy << L",\"user\":" << JsonQuote(vless->username);
+            if (!vless->password.empty()) proxy << L",\"pass\":" << JsonQuote(vless->password);
+            proxy << L"},\"streamSettings\":" << stream.str() << L'}';
         } else {
             proxy << L"{\"tag\":\"proxy\",\"protocol\":\"" << protocol << L"\",\"settings\":{}}";
         }
         outbound = proxy.str();
     } else {
         std::wostringstream proxy;
-        proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":"
-            << socksPort << L"}]}}";
+        proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"address\":\"127.0.0.1\",\"port\":"
+            << socksPort << L"}}";
         outbound = proxy.str();
     }
 
