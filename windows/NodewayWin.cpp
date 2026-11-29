@@ -592,7 +592,7 @@ bool ParseShadowsocksLink(const std::wstring& link, Vless& out, std::wstring& er
     std::wstring userinfo, hostport;
     const std::size_t at = body.find(L'@');
     if (at != std::wstring::npos) {
-        userinfo = body.substr(0, at);
+        userinfo = UrlDecode(body.substr(0, at));
         hostport = body.substr(at + 1);
     } else {
         // whole base64
