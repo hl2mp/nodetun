@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 #include <shobjidl.h>
 #include <dwmapi.h>
+#include <gdiplus.h>
 #ifndef DWMWA_CAPTION_COLOR
 #define DWMWA_CAPTION_COLOR 35
 #endif
@@ -3957,17 +3958,13 @@ std::wstring Base64EncodeBytes(const uint8_t* data, DWORD len) {
 }
 
 // Извлекает иконку из .exe и возвращает data:image/bmp;base64,... URL.
-std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 64) {
+std::wstring ExtractIconDataUrl(const std::wstring& exePath) {
     HICON hIcon = nullptr;
-
-    // Сначала пробуем иконку оболочки (читаем файл, чтобы получить уникальную иконку этого EXE).
     SHFILEINFOW shfi = {};
     if (SHGetFileInfoW(exePath.c_str(), 0, &shfi, sizeof(shfi),
             SHGFI_ICON | SHGFI_LARGEICON)) {
         hIcon = shfi.hIcon;
     }
-
-    // Fallback: иконка из ресурса самого файла.
     if (!hIcon) {
         HICON hLarge = nullptr, hSmall = nullptr;
         if (ExtractIconExW(exePath.c_str(), 0, &hLarge, &hSmall, 1) > 0)
@@ -3976,72 +3973,59 @@ std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 64) {
     }
     if (!hIcon) return L"";
 
-    HDC hdcScreen = GetDC(nullptr);
-    BITMAPINFO bi = {};
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = size;
-    bi.bmiHeader.biHeight = -size; // top-down
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
+    Gdiplus::GdiplusStartupInput gdiplusStartupInput;
+    ULONG_PTR gdiplusToken = 0;
+    if (Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusStartupInput, nullptr) != Gdiplus::Ok) {
+        DestroyIcon(hIcon);
+        return L"";
+    }
 
-    void* bits = nullptr;
-    HDC hdcMem = CreateCompatibleDC(hdcScreen);
-    HBITMAP hbm = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HBITMAP hbmOld = (HBITMAP)SelectObject(hdcMem, hbm);
+    Gdiplus::Bitmap bitmap(256, 256, PixelFormat32bppARGB);
+    Gdiplus::Graphics graphics(&bitmap);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+    Gdiplus::Bitmap iconBitmap(hIcon);
+    graphics.DrawImage(&iconBitmap, 0, 0, 256, 256);
 
-    // Белый фон; DrawIconEx наложит иконку сверху.
-    std::memset(bits, 0xFF, static_cast<size_t>(size) * size * 4);
+    CLSID pngClsid = {};
+    UINT encoderCount = 0, encoderSize = 0;
+    Gdiplus::GetImageEncodersSize(&encoderCount, &encoderSize);
+    if (encoderSize > 0) {
+        std::vector<Gdiplus::ImageCodecInfo> codecs(encoderSize / sizeof(Gdiplus::ImageCodecInfo));
+        if (Gdiplus::GetImageEncoders(encoderCount, encoderSize, codecs.data()) == Gdiplus::Ok) {
+            for (const auto& codec : codecs) {
+                if (codec.MimeType && wcscmp(codec.MimeType, L"image/png") == 0) {
+                    pngClsid = codec.Clsid;
+                    break;
+                }
+            }
+        }
+    }
 
-    DrawIconEx(hdcMem, 0, 0, hIcon, size, size, 0, nullptr, DI_NORMAL);
+    IStream* stream = nullptr;
+    if (pngClsid.Data1 != 0 && CreateStreamOnHGlobal(nullptr, TRUE, &stream) == S_OK && stream) {
+        if (bitmap.Save(stream, &pngClsid, nullptr) == Gdiplus::Ok) {
+            STATSTG st = {};
+            if (stream->Stat(&st, STATFLAG_NONAME) == S_OK && st.cbSize.QuadPart > 0) {
+                std::vector<uint8_t> data(static_cast<size_t>(st.cbSize.QuadPart));
+                LARGE_INTEGER zero = {};
+                stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+                ULONG read = 0;
+                stream->Read(data.data(), static_cast<ULONG>(data.size()), &read);
+                Gdiplus::GdiplusShutdown(gdiplusToken);
+                DestroyIcon(hIcon);
+                return L"data:image/png;base64," + Base64EncodeBytes(data.data(), read);
+            }
+        }
+        stream->Release();
+    }
 
-    SelectObject(hdcMem, hbmOld);
-    DeleteDC(hdcMem);
-    ReleaseDC(nullptr, hdcScreen);
+    Gdiplus::GdiplusShutdown(gdiplusToken);
     DestroyIcon(hIcon);
-
-    const uint32_t rowSize = static_cast<uint32_t>((size * 32 + 31) / 32) * 4;
-    const uint32_t imageSize = rowSize * size;
-
-    const uint32_t headerSize = 14 + sizeof(BITMAPV4HEADER);
-    std::vector<uint8_t> bmp;
-    bmp.reserve(headerSize + imageSize);
-
-    bmp.push_back('B'); bmp.push_back('M');
-    uint32_t bfSize = headerSize + imageSize;
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((bfSize >> (i * 8)) & 0xFF));
-    for (int i = 0; i < 4; ++i) bmp.push_back(0);
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((headerSize >> (i * 8)) & 0xFF));
-
-    uint32_t biSize = sizeof(BITMAPV4HEADER);
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biSize >> (i * 8)) & 0xFF));
-    int32_t biWidth = size;
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biWidth >> (i * 8)) & 0xFF));
-    int32_t biHeight = -size;
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biHeight >> (i * 8)) & 0xFF));
-    bmp.push_back(1); bmp.push_back(0);
-    bmp.push_back(32); bmp.push_back(0);
-    uint32_t biCompression = BI_BITFIELDS;
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biCompression >> (i * 8)) & 0xFF));
-    uint32_t biSizeImage = imageSize;
-    for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biSizeImage >> (i * 8)) & 0xFF));
-    for (int i = 0; i < 16; ++i) bmp.push_back(0);
-
-    uint32_t masks[4] = { 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000 };
-    for (uint32_t m : masks)
-        for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((m >> (i * 8)) & 0xFF));
-
-    for (size_t i = 0; i < sizeof(BITMAPV4HEADER) - 40 - 16; ++i) bmp.push_back(0);
-
-    const uint8_t* src = static_cast<const uint8_t*>(bits);
-    for (int y = 0; y < size; ++y)
-        bmp.insert(bmp.end(), src + (size - 1 - y) * rowSize, src + (size - 1 - y) * rowSize + rowSize);
-
-    DeleteObject(hbm);
-
-    return L"data:image/bmp;base64," + Base64EncodeBytes(bmp.data(), static_cast<DWORD>(bmp.size()));
+    return L"";
 }
-
 std::wstring ListRunningProcessesJson(bool includeSystem, const std::wstring& query) {
     struct Entry { std::wstring path, name, lowerName; };
     std::vector<Entry> entries;
@@ -5154,3 +5138,4 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     }
     return result;
 }
+
