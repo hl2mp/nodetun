@@ -852,6 +852,9 @@
     .field-grid-2 .fluent-field {
       margin-bottom: 0;
     }
+    .field-grid-2.single {
+      grid-template-columns: 1fr;
+    }
     .protocol-tabs {
       display: flex;
       background: var(--surface-card-secondary);
@@ -1492,7 +1495,7 @@
           <label class="fluent-label" for="vmessSecurity">Шифрование VMess</label>
           <select id="vmessSecurity" class="fluent-select"><option value="auto">auto</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option></select>
         </div>
-        <div class="field-grid-2">
+        <div class="field-grid-2" id="xrayAuthGrid">
           <div class="fluent-field" id="xrayMethodField">
             <label class="fluent-label" for="xrayMethod">Метод (Shadowsocks)</label>
             <select id="xrayMethod" class="fluent-select"><option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm</option><option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option><option value="2022-blake3-chacha20-poly1305">2022-blake3-chacha20-poly1305</option><option value="aes-256-gcm">aes-256-gcm</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option><option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option><option value="xchacha20-poly1305">xchacha20-poly1305</option><option value="xchacha20-ietf-poly1305">xchacha20-ietf-poly1305</option></select>
@@ -1565,7 +1568,7 @@
             <label class="fluent-label" for="vlessPbk">Public Key (pbk)</label>
             <input type="text" id="vlessPbk" class="fluent-input" placeholder="reality public key" autocomplete="off" spellcheck="false">
           </div>
-          <div class="field-grid-2">
+<div class="field-grid-2">
             <div class="fluent-field">
               <label class="fluent-label" for="vlessSid">Short ID (sid)</label>
               <input type="text" id="vlessSid" class="fluent-input" placeholder="short id" spellcheck="false">
@@ -2438,6 +2441,8 @@
     F('vmessSecurityField').hidden = !isVmess;
     if (F('xrayMethodField')) F('xrayMethodField').hidden = !isSs;
     if (F('xrayUsernameField')) F('xrayUsernameField').hidden = !(isSocks || isHttp);
+    const authGrid = F('xrayAuthGrid');
+    if (authGrid) authGrid.classList.toggle('single', isSs !== (isSocks || isHttp));
     if (F('xrayPasswordField')) F('xrayPasswordField').hidden = !(isSs || isSocks || isHttp);
     F('httpTlsField').hidden = !isHttp;
     if (F('xrayVlessFields')) F('xrayVlessFields').hidden = !hasStreamSettings;
@@ -2467,6 +2472,11 @@
     });
     if (isGrpc && !['', 'multi'].includes(F('vlessMode').value)) F('vlessMode').value = '';
     if (isXhttp && ['multi', 'gun'].includes(F('vlessMode').value)) F('vlessMode').value = '';
+
+    document.querySelectorAll('#editBody .field-grid-2').forEach(grid => {
+      const visible = Array.from(grid.children).filter(child => !child.hidden).length;
+      grid.classList.toggle('single', visible === 1);
+    });
   }
 
   function showEditError(text) {
