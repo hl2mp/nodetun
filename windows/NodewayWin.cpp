@@ -243,7 +243,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.5";
+const std::wstring APP_VERSION = L"1.0.6";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
