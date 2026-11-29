@@ -2604,7 +2604,7 @@ const val = id => {
       if (hi >= 0) { setVal('editName', dec(body.slice(hi + 1))); body = body.slice(0, hi); }
       let userinfo, hostport;
       const at = body.indexOf('@');
-      if (at >= 0) { userinfo = body.slice(0, at); hostport = body.slice(at + 1); }
+      if (at >= 0) { userinfo = dec(body.slice(0, at)); hostport = body.slice(at + 1); }
       else { try { const decd = atob(body); const a2 = decd.indexOf('@'); userinfo = decd.slice(0, a2); hostport = decd.slice(a2 + 1); } catch (e) { userinfo = ''; hostport = body; } }
       if (userinfo.indexOf(':') < 0) { try { userinfo = atob(userinfo); } catch (e) {} }
       const ci = userinfo.indexOf(':');
