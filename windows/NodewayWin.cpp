@@ -3957,7 +3957,7 @@ std::wstring Base64EncodeBytes(const uint8_t* data, DWORD len) {
 }
 
 // Извлекает иконку из .exe и возвращает data:image/bmp;base64,... URL.
-std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 28) {
+std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 64) {
     HICON hIcon = nullptr;
 
     // Сначала пробуем иконку оболочки (читаем файл, чтобы получить уникальную иконку этого EXE).
