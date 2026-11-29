@@ -3980,51 +3980,52 @@ std::wstring ExtractIconDataUrl(const std::wstring& exePath) {
         return L"";
     }
 
-    Gdiplus::Bitmap bitmap(256, 256, PixelFormat32bppARGB);
-    Gdiplus::Graphics graphics(&bitmap);
-    graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
-    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
-    Gdiplus::Bitmap iconBitmap(hIcon);
-    graphics.DrawImage(&iconBitmap, 0, 0, 256, 256);
+    std::wstring result;
+    {
+        Gdiplus::Bitmap bitmap(256, 256, PixelFormat32bppARGB);
+        Gdiplus::Graphics graphics(&bitmap);
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+        Gdiplus::Bitmap iconBitmap(hIcon);
+        graphics.DrawImage(&iconBitmap, 0, 0, 256, 256);
 
-    CLSID pngClsid = {};
-    UINT encoderCount = 0, encoderSize = 0;
-    Gdiplus::GetImageEncodersSize(&encoderCount, &encoderSize);
-    if (encoderSize > 0) {
-        std::vector<Gdiplus::ImageCodecInfo> codecs(encoderSize / sizeof(Gdiplus::ImageCodecInfo));
-        if (Gdiplus::GetImageEncoders(encoderCount, encoderSize, codecs.data()) == Gdiplus::Ok) {
-            for (const auto& codec : codecs) {
-                if (codec.MimeType && wcscmp(codec.MimeType, L"image/png") == 0) {
-                    pngClsid = codec.Clsid;
-                    break;
+        CLSID pngClsid = {};
+        UINT encoderCount = 0, encoderSize = 0;
+        Gdiplus::GetImageEncodersSize(&encoderCount, &encoderSize);
+        if (encoderSize > 0) {
+            std::vector<Gdiplus::ImageCodecInfo> codecs(encoderSize / sizeof(Gdiplus::ImageCodecInfo));
+            if (Gdiplus::GetImageEncoders(encoderCount, encoderSize, codecs.data()) == Gdiplus::Ok) {
+                for (const auto& codec : codecs) {
+                    if (codec.MimeType && wcscmp(codec.MimeType, L"image/png") == 0) {
+                        pngClsid = codec.Clsid;
+                        break;
+                    }
                 }
             }
         }
-    }
 
-    IStream* stream = nullptr;
-    if (pngClsid.Data1 != 0 && CreateStreamOnHGlobal(nullptr, TRUE, &stream) == S_OK && stream) {
-        if (bitmap.Save(stream, &pngClsid, nullptr) == Gdiplus::Ok) {
-            STATSTG st = {};
-            if (stream->Stat(&st, STATFLAG_NONAME) == S_OK && st.cbSize.QuadPart > 0) {
-                std::vector<uint8_t> data(static_cast<size_t>(st.cbSize.QuadPart));
-                LARGE_INTEGER zero = {};
-                stream->Seek(zero, STREAM_SEEK_SET, nullptr);
-                ULONG read = 0;
-                stream->Read(data.data(), static_cast<ULONG>(data.size()), &read);
-                Gdiplus::GdiplusShutdown(gdiplusToken);
-                DestroyIcon(hIcon);
-                return L"data:image/png;base64," + Base64EncodeBytes(data.data(), read);
+        IStream* stream = nullptr;
+        if (pngClsid.Data1 != 0 && CreateStreamOnHGlobal(nullptr, TRUE, &stream) == S_OK && stream) {
+            if (bitmap.Save(stream, &pngClsid, nullptr) == Gdiplus::Ok) {
+                STATSTG st = {};
+                if (stream->Stat(&st, STATFLAG_NONAME) == S_OK && st.cbSize.QuadPart > 0) {
+                    std::vector<uint8_t> data(static_cast<size_t>(st.cbSize.QuadPart));
+                    LARGE_INTEGER zero = {};
+                    stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+                    ULONG read = 0;
+                    stream->Read(data.data(), static_cast<ULONG>(data.size()), &read);
+                    result = L"data:image/png;base64," + Base64EncodeBytes(data.data(), read);
+                }
             }
+            stream->Release();
         }
-        stream->Release();
     }
 
     Gdiplus::GdiplusShutdown(gdiplusToken);
     DestroyIcon(hIcon);
-    return L"";
+    return result;
 }
 std::wstring ListRunningProcessesJson(bool includeSystem, const std::wstring& query) {
     struct Entry { std::wstring path, name, lowerName; };
