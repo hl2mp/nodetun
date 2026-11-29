@@ -1519,7 +1519,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
             proxy << L"{\"tag\":\"proxy\",\"protocol\":\"shadowsocks\",\"settings\":{\"servers\":[{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port
                 << L",\"method\":" << JsonQuote(vless->method.empty() ? L"chacha20-ietf-poly1305" : vless->method)
-                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password) << L"}]}}";
+                << L",\"password\":" << JsonQuote(vless->password.empty() ? vless->id : vless->password) << L"}]},\"streamSettings\":" << stream.str() << L'}';
         } else if (protocol == L"socks") {
             proxy << L"{\"tag\":\"proxy\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":"
                 << JsonQuote(vless->address) << L",\"port\":" << vless->port;
