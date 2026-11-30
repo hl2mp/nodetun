@@ -1568,8 +1568,8 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     config << L"{\"log\":{\"loglevel\":\"warning\"},\"inbounds\":[";
     if (!socksOnly) {
         config << L"{\"tag\":\"tun-in\",\"protocol\":\"tun\",\"settings\":{"
-            << L"\"name\":\"NodeTun\",\"desc\":\"NodeTun\",\"mtu\":1500,"
-            << L"\"gateway\":[\"10.0.0.1/30\",\"fc00::1/64\"],"
+            << L"\"name\":\"NodeTun\",\"desc\":\"NodeTun\",\"mtu\":1300,"
+            << L"\"gateway\":[\"10.90.57.1/24\",\"fc00::1/64\"],"
             << L"\"dns\":[\"1.1.1.1\",\"8.8.8.8\"],"
             << L"\"autoSystemRoutingTable\":[\"0.0.0.0/0\",\"::/0\"],"
             << L"\"autoOutboundsInterface\":\"auto\","
@@ -1598,7 +1598,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     }
     config
         << L"{\"type\":\"field\",\"outboundTag\":\"direct\",\"ip\":["
-        << L"\"10.0.0.0/8\",\"172.16.0.0/12\",\"192.168.0.0/16\","
+        << L"\"10.90.57.0/24\",\"172.16.0.0/12\",\"192.168.0.0/16\","
         << L"\"127.0.0.0/8\",\"169.254.0.0/16\",\"224.0.0.0/4\","
         << L"\"::1/128\",\"fc00::/7\",\"fe80::/10\"]}";
     if (!socksOnly) {
