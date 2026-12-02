@@ -243,7 +243,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.6";
+const std::wstring APP_VERSION = L"1.0.7";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -854,7 +854,7 @@ bool ParseOlcrtc(const std::wstring& raw, Olcrtc& out, std::wstring& error) {
         }
     }
     out.transport = Lower(transport);
-    const wchar_t* providers[] = { L"salutejazz", L"vkcalls", L"jitsi", L"telemost", L"wbstream", L"none" };
+    const wchar_t* providers[] = { L"mtslink",L"dion",L"salutejazz", L"vkcalls", L"jitsi", L"telemost", L"wbstream", L"none" };
     const wchar_t* transports[] = { L"datachannel", L"vp8channel", L"seichannel", L"videochannel" };
     const bool providerOk = std::find_if(std::begin(providers), std::end(providers),
         [&](const wchar_t* value) { return out.provider == value; }) != std::end(providers);
