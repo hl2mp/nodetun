@@ -3767,6 +3767,34 @@ void OnSubscriptionTimer() {
             }
         }
     }
+
+    // Reschedule the subscription timer to fire at the nearest upcoming
+    // due time, so the refresh happens as close as possible to the exact
+    // due moment instead of waiting up to a full minute for the next tick.
+    {
+        std::uint64_t nearest = 0;
+        for (const auto& subscription : g_subscriptions) {
+            if (g_subscriptionsInFlight.count(subscription.id) ||
+                (subscription.updatedAt && subscription.refreshMinutes <= 0))
+                continue;
+            const std::uint64_t due = NextRefreshAt(subscription);
+            if (!due) continue;
+            if (due > now && (nearest == 0 || due < nearest)) nearest = due;
+        }
+        if (nearest > now) {
+            const std::uint64_t delta = nearest - now;
+            // SetTimer takes a DWORD of milliseconds; cap the exact delay at
+            // one day to avoid overflow (and busy-looping) for far-future
+            // due times, falling back to one-minute polling in that case.
+            const DWORD delay = delta <= 86400000ULL
+                ? static_cast<DWORD>(delta) : 60000;
+            KillTimer(g_window, SUBSCRIPTION_TIMER);
+            SetTimer(g_window, SUBSCRIPTION_TIMER, delay, nullptr);
+        } else {
+            KillTimer(g_window, SUBSCRIPTION_TIMER);
+            SetTimer(g_window, SUBSCRIPTION_TIMER, 60000, nullptr);
+        }
+    }
 }
 
 std::wstring ReadClipboardText() {
