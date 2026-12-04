@@ -1,0 +1,21 @@
+{
+  "name": "nodetun-win64",
+  "version": "1.0.0",
+  "description": "The Windows client uses the existing `code.html` UI, WebView2, and the bundled\r `xray` / `olcrtc` / `turnrelay-proxy` executables.",
+  "main": "dev-mock.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hl2mp/nodetun.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/hl2mp/nodetun/issues"
+  },
+  "homepage": "https://github.com/hl2mp/nodetun#readme"
+}
