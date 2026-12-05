@@ -1093,7 +1093,6 @@
     .profile-detail-rows { flex: 1; min-width: 0; }
     .profile-qr { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; }
     .profile-qr canvas { display: block; width: 175px; height: 175px; border-radius: 8px; image-rendering: pixelated; box-shadow: 0 0 0 1px var(--border-card); }
-    .profile-qr-caption { font-size: 11px; color: var(--text-tertiary); }
     #alertText { color: var(--text-secondary); line-height: 1.5; }
 
     .notice {
@@ -2274,6 +2273,7 @@
   }
 
   function renderLatency() {
+    if (ping.running) { el.latency.textContent = 'Проверяем'; return; }
     el.latency.textContent = state === 'connected' && latencyMs > 0 ? 'Отклик через туннель: ' + latencyMs + ' мс' : '';
   }
 
@@ -2296,7 +2296,6 @@
     if (checking) {
       const current = profileById(ping.profileId);
       if (current) {
-        el.statusHint.appendChild(h('span', null, 'Проверяем:'));
         const name = h('span', 'profile-name-content status-hint-profile');
         appendProfileName(name, current.name);
         el.statusHint.appendChild(name);
@@ -2391,6 +2390,7 @@
     pingStopping = true;
     call('cancelPing');
     renderPower();
+    renderLatency();
     updatePingButtons();
   }
 
@@ -2703,7 +2703,6 @@
       const canvas = qrToCanvas(p.link, 175);
       if (canvas) {
         qrBox.appendChild(canvas);
-        qrBox.appendChild(h('span', 'profile-qr-caption', 'QR-код'));
         wrap.appendChild(qrBox);
       }
     }
