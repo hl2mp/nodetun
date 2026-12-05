@@ -734,7 +734,6 @@
     .log-line.error { color: #ff858d; }
     .log-line.xray { color: #8bb3e8; }
     .log-line.olcrtc { color: #84d6ab; }
-    .log-line.turnrelay { color: #d6b384; }
 
     /* =========================================================
        Windows 11 Dialogs & Flyouts
@@ -1309,7 +1308,7 @@
           <div class="settings-item clickable" id="journalRow" role="switch" tabindex="0">
             <div class="settings-text">
               <span class="settings-label">Журнал</span>
-              <span class="settings-desc">Вывод ядер olcrtc, turnrelay и Xray и события подключения</span>
+              <span class="settings-desc">Вывод ядер olcrtc и Xray и события подключения</span>
             </div>
             <div class="win-switch" id="journalSwitch"></div>
           </div>
@@ -1464,7 +1463,6 @@
       <div class="protocol-tabs">
         <button type="button" class="protocol-tab active" id="schemeVlessBtn">XRAY</button>
         <button type="button" class="protocol-tab" id="schemeOlcrtcBtn">OLCRTC</button>
-        <button type="button" class="protocol-tab" id="schemeTurnrelayBtn">TURNRELAY</button>
       </div>
 
       <div id="vlessFields">
@@ -1618,21 +1616,6 @@
         <div class="fluent-field">
           <label class="fluent-label" for="olcrtcPayload">Параметры транспорта (payload)</label>
           <input type="text" id="olcrtcPayload" class="fluent-input" placeholder="vp8-fps=60&amp;vp8-batch=64" spellcheck="false">
-        </div>
-      </div>
-
-      <div id="turnrelayFields" hidden>
-        <div class="fluent-field">
-          <label class="fluent-label" for="turnServer">Сервер (host:port)</label>
-          <input type="text" id="turnServer" class="fluent-input" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="fluent-field">
-          <label class="fluent-label" for="turnPassword">Пароль</label>
-          <input type="text" id="turnPassword" class="fluent-input" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="fluent-field">
-          <label class="fluent-label" for="turnLinks">Ссылка на звонок (links)</label>
-          <input type="text" id="turnLinks" class="fluent-input" autocomplete="off" spellcheck="false">
         </div>
       </div>
 
@@ -2567,9 +2550,7 @@
     info.appendChild(name);
     info.appendChild(h('div', 'profile-meta', (profile.type === 'olcrtc'
       ? 'OLCRTC / ' + (profile.provider || '—').toUpperCase() + ' / ' + (profile.transport || '—')
-      : profile.type === 'turnrelay'
-        ? 'TURNRELAY'
-        : (profile.type || 'vless').toUpperCase() + ' / ' + (profile.network || 'tcp').toUpperCase() + ' / ' + (profile.security || 'none').toUpperCase())
+      : (profile.type || 'vless').toUpperCase() + ' / ' + (profile.network || 'tcp').toUpperCase() + ' / ' + (profile.security || 'none').toUpperCase())
       + (profile.type !== 'olcrtc' && profile.address ? ' · ' + profile.address : '')));
     row.appendChild(info);
 
@@ -2702,8 +2683,6 @@
     const source = p.fromSubscription ? (p.subscriptionName || 'подписка') : (p.source === 'manual' ? 'вручную' : 'буфер обмена');
     const details = (p.type === 'olcrtc' ? [
       ['Тип', 'OLCRTC'], ['Провайдер', (p.provider || '—').toUpperCase()], ['Транспорт', p.transport], ['Комната', p.room]
-    ] : p.type === 'turnrelay' ? [
-      ['Тип', 'TURNRELAY'], ['Сервер', p.address], ['Ссылка на звонок', p.room]
     ] : [
       ['Адрес', p.address + (p.port ? ':' + p.port : '')], ['Сеть', (p.network || 'tcp').toUpperCase()],
       ['Защита', (p.security || 'none').toUpperCase()], ['SNI', p.sni]
@@ -2786,10 +2765,8 @@
     currentScheme = scheme;
     F('schemeVlessBtn').classList.toggle('active', scheme === 'vless');
     F('schemeOlcrtcBtn').classList.toggle('active', scheme === 'olcrtc');
-    F('schemeTurnrelayBtn').classList.toggle('active', scheme === 'turnrelay');
     F('vlessFields').hidden = scheme !== 'vless';
     F('olcrtcFields').hidden = scheme !== 'olcrtc';
-    F('turnrelayFields').hidden = scheme !== 'turnrelay';
     showEditError('');
   }
 
@@ -2882,7 +2859,6 @@
     F('realityFields').hidden = true;
     setSelectValue('olcrtcProvider', 'jitsi'); setSelectValue('olcrtcTransport', 'datachannel');
     setVal('olcrtcRoom', ''); setVal('olcrtcKey', ''); setVal('olcrtcPayload', '');
-    setVal('turnServer', ''); setVal('turnPassword', ''); setVal('turnLinks', '');
     vlessExtra = {};
     updateXrayProtocolFields();
   }
@@ -3116,20 +3092,11 @@
       setVal('olcrtcPayload', m[3]);
       setVal('olcrtcRoom', m[4]);
       setVal('olcrtcKey', m[5]);
-    } else if ((m = /^turnrelay:\/\/([^@]*)@([^?#]*)(?:\?([^#]*))?/.exec(raw))) {
-      setScheme('turnrelay');
-      setVal('turnPassword', dec(m[1]));
-      setVal('turnServer', m[2]);
-      setVal('turnLinks', m[3]);
     }
   }
 
   function buildLinkFromFields() {
     const name = val('editName');
-    if (currentScheme === 'turnrelay') {
-      return 'turnrelay://' + encodeURIComponent(val('turnPassword')) + '@' + val('turnServer') +
-        '?' + val('turnLinks') + (name ? '#' + encodeURIComponent(name) : '');
-    }
     if (currentScheme === 'olcrtc') {
       const payload = val('olcrtcPayload');
       return 'olcrtc://' + F('olcrtcProvider').value + '?' + F('olcrtcTransport').value +
@@ -3248,17 +3215,6 @@
   }
 
   function validateFields() {
-    if (currentScheme === 'turnrelay') {
-      const server = val('turnServer');
-      const hp = /^(\[[^\]]+\]|[^:\s"\\]+):(\d{1,5})$/.exec(server);
-      if (!server) return 'Укажите сервер (host:port)';
-      if (!hp || Number(hp[2]) < 1 || Number(hp[2]) > 65535) return 'Сервер должен быть в формате host:port (порт 1–65535)';
-      if (!val('turnPassword')) return 'Укажите пароль';
-      if (!val('turnLinks')) return 'Укажите ссылку на звонок';
-      if (/[\s"\\#]/.test(val('turnPassword')) || /[\s"\\#]/.test(val('turnLinks')))
-        return 'Пароль и ссылка не должны содержать пробелы, кавычки, «\\» и «#»';
-      return '';
-    }
     if (currentScheme === 'olcrtc') {
       if (!val('olcrtcRoom')) return 'Укажите комнату';
       if (!val('olcrtcKey')) return 'Укажите ключ шифрования';
@@ -3293,7 +3249,7 @@ function openEditModal(profileId) {
     F('editModalTitle').textContent = p ? 'Редактирование профиля' : 'Новый профиль';
     F('subWarning').hidden = !(p && p.fromSubscription);
 setVal('editName', p ? p.name : '');
-    setScheme(p && (p.type === 'olcrtc' || p.type === 'turnrelay') ? p.type : 'vless');
+    setScheme(p && p.type === 'olcrtc' ? 'olcrtc' : 'vless');
     if (p) parseLinkToFields(p.link);
     updateXrayProtocolFields();
     F('editBody').scrollTop = 0;
@@ -3828,7 +3784,6 @@ renderingEditName = false;
 
   F('schemeVlessBtn').onclick = () => setScheme('vless');
   F('schemeOlcrtcBtn').onclick = () => setScheme('olcrtc');
-  F('schemeTurnrelayBtn').onclick = () => setScheme('turnrelay');
   F('xrayProtocol').onchange = updateXrayProtocolFields;
   F('vlessSecurity').onchange = function () { F('realityFields').hidden = this.value !== 'reality'; if (this.value === 'none') setSelectValue('vlessFlow', ''); };
   F('vlessNetwork').onchange = function () { if (this.value !== 'tcp') setSelectValue('vlessFlow', ''); if (!['grpc', 'xhttp', 'httpupgrade'].includes(this.value)) setSelectValue('vlessMode', ''); };

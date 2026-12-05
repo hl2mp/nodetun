@@ -118,13 +118,6 @@ struct Olcrtc {
     std::map<std::wstring, std::wstring> payload;
 };
 
-struct Turnrelay {
-    std::wstring password;
-    std::wstring server;
-    std::wstring links;
-    std::wstring remark;
-};
-
 struct ParsedSubscriptionLink {
     std::wstring raw;
     std::wstring scheme;
@@ -174,8 +167,6 @@ struct ConnectResult {
     std::wstring profileId;
     std::wstring error;
     bool isOlcrtc = false;
-    bool isTurnrelay = false;
-    std::wstring turnArgs;
 };
 struct ManagedWorker {
     std::thread thread;
@@ -201,7 +192,7 @@ std::wstring g_vpnState = L"disconnected";
 std::wstring g_lastMessage;
 std::wstring g_xrayVersion;
 std::wstring g_olcrtcVersion;
-// Имя внешнего SOCKS5-ядра (olcrtc или turnrelay), которое сейчас запускается; используется в сообщениях.
+// Имя внешнего SOCKS5-ядра (olcrtc), которое сейчас запускается; используется в сообщениях.
 std::wstring g_externalCoreName = L"olcrtc";
 std::vector<Profile> g_profiles;
 std::vector<Subscription> g_subscriptions;
@@ -722,7 +713,7 @@ bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
              lower.compare(0, 10, L"socks5h://") == 0) scheme = L"socks";
     else if (lower.compare(0, 7, L"http://") == 0 || lower.compare(0, 8, L"https://") == 0) scheme = L"http";
     else {
-        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s)://, olcrtc:// и turnrelay://";
+        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s):// и olcrtc://";
         return false;
     }
     out.protocol = scheme;
@@ -732,7 +723,7 @@ bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
     if (scheme == L"socks") return ParseSocksLink(link, out, error);
     if (scheme == L"http") return ParseHttpLink(link, out, error);
     if (Lower(link).compare(0, 8, L"vless://") != 0) {
-        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s)://, olcrtc:// и turnrelay://";
+        error = L"Поддерживаются ссылки vless://, vmess://, trojan://, ss://, socks://, http(s):// и olcrtc://";
         return false;
     }
     out.protocol = L"vless";
@@ -826,7 +817,7 @@ bool ParseXray(const std::wstring& raw, Vless& out, std::wstring& error) {
 bool ParseOlcrtc(const std::wstring& raw, Olcrtc& out, std::wstring& error) {
     const std::wstring link = Trim(raw);
     if (Lower(link).compare(0, 9, L"olcrtc://") != 0) {
-        error = L"Поддерживаются ссылки vless://, olcrtc:// и turnrelay://";
+        error = L"Поддерживаются ссылки vless:// и olcrtc://";
         return false;
     }
     const std::wstring body = link.substr(9);
@@ -873,77 +864,8 @@ bool ParseOlcrtc(const std::wstring& raw, Olcrtc& out, std::wstring& error) {
     return true;
 }
 
-bool IsTurnrelayLink(const std::wstring& link) {
-    return Lower(Trim(link)).compare(0, 12, L"turnrelay://") == 0;
-}
-
-// Значение попадает в командную строку turnrelay-proxy.exe в кавычках,
-// поэтому пробелы, кавычки, обратные слэши и управляющие символы запрещены.
-bool IsSafeCommandLineValue(const std::wstring& value) {
-    return !value.empty() && std::all_of(value.begin(), value.end(), [](wchar_t ch) {
-        return ch > L' ' && ch != L'"' && ch != L'\\' && ch != 0x7f;
-    });
-}
-
-// Формат: turnrelay://PASSWORD@HOST:PORT?LINKS[#NAME]
-bool ParseTurnrelay(const std::wstring& raw, Turnrelay& out, std::wstring& error) {
-    const std::wstring link = Trim(raw);
-    if (!IsTurnrelayLink(link)) {
-        error = L"Поддерживаются ссылки vless://, olcrtc:// и turnrelay://";
-        return false;
-    }
-    std::wstring body = link.substr(12);
-    const std::size_t hash = body.find(L'#');
-    out.remark = hash == std::wstring::npos ? L"" : Trim(UrlDecode(body.substr(hash + 1)));
-    body = body.substr(0, hash);
-    const std::size_t question = body.find(L'?');
-    out.links = question == std::wstring::npos ? L"" : Trim(body.substr(question + 1));
-    const std::wstring authority = body.substr(0, question);
-    const std::size_t at = authority.rfind(L'@');
-    if (at == std::wstring::npos || at == 0) {
-        error = L"В ссылке turnrelay отсутствуют пароль или адрес сервера";
-        return false;
-    }
-    out.password = UrlDecode(authority.substr(0, at));
-    out.server = authority.substr(at + 1);
-    const std::size_t colon = out.server.rfind(L':');
-    if (colon == std::wstring::npos || colon == 0) {
-        error = L"В ссылке turnrelay не указан порт сервера";
-        return false;
-    }
-    wchar_t* end = nullptr;
-    const std::wstring portText = out.server.substr(colon + 1);
-    const long port = wcstol(portText.c_str(), &end, 10);
-    if (portText.empty() || !end || *end != L'\0' || port < 1 || port > 65535) {
-        error = L"Порт turnrelay должен быть числом от 1 до 65535";
-        return false;
-    }
-    if (out.links.empty()) {
-        error = L"В ссылке turnrelay не указана ссылка на звонок";
-        return false;
-    }
-    if (!IsSafeCommandLineValue(out.server) || !IsSafeCommandLineValue(out.password) ||
-        !IsSafeCommandLineValue(out.links)) {
-        error = L"Сервер, пароль и ссылка turnrelay не должны содержать пробелы, кавычки и «\\»";
-        return false;
-    }
-    return true;
-}
-
-std::wstring BuildTurnrelayArgs(const Turnrelay& profile, int socksPort) {
-    return L"-server \"" + profile.server + L"\" -password \"" + profile.password +
-        L"\" -links \"" + profile.links + L"\" -listen 127.0.0.1:" + std::to_wstring(socksPort);
-}
-
 bool ParseProfile(const std::wstring& link, Vless& vless, Olcrtc& olcrtc,
     bool& isOlcrtc, std::wstring& error) {
-    // Для turnrelay только проверяем ссылку: vless/olcrtc остаются пустыми,
-    // а вызывающий код определяет такой профиль через IsTurnrelayLink().
-    if (IsTurnrelayLink(link)) {
-        isOlcrtc = false;
-        Turnrelay turnrelay;
-        return ParseTurnrelay(link, turnrelay, error);
-    }
     isOlcrtc = Lower(Trim(link)).compare(0, 9, L"olcrtc://") == 0;
     if (isOlcrtc) return ParseOlcrtc(link, olcrtc, error);
     return ParseXray(link, vless, error);
@@ -954,9 +876,6 @@ std::wstring ProfileName(const std::wstring& link) {
     Olcrtc olcrtc;
     std::wstring error;
     bool isOlcrtc = false;
-    Turnrelay turn;
-    if (IsTurnrelayLink(link) && ParseTurnrelay(link, turn, error))
-        return turn.remark.empty() ? turn.server : turn.remark;
     if (ParseProfile(link, vless, olcrtc, isOlcrtc, error)) {
         if (isOlcrtc && !olcrtc.remark.empty()) return olcrtc.remark;
         if (!isOlcrtc && !vless.remark.empty()) return vless.remark;
@@ -971,11 +890,6 @@ std::wstring ProfileDetail(const std::wstring& link) {
     std::wstring error;
     bool isOlcrtc = false;
     if (!ParseProfile(link, vless, olcrtc, isOlcrtc, error)) return L"Ссылка не распознана";
-    if (IsTurnrelayLink(link)) {
-        Turnrelay turn;
-        ParseTurnrelay(link, turn, error);
-        return L"turnrelay · " + turn.server;
-    }
     if (isOlcrtc) return L"olcrtc · " + olcrtc.provider + L" / " + olcrtc.transport;
     const std::wstring security = vless.query[L"security"];
     const std::wstring network = vless.query[L"type"];
@@ -1059,9 +973,6 @@ std::wstring ProfileStateJson() {
         std::wstring error;
         bool isOlcrtc = false;
         ParseProfile(profile.link, vless, olcrtc, isOlcrtc, error);
-        Turnrelay turn;
-        const bool isTurn = IsTurnrelayLink(profile.link) &&
-            ParseTurnrelay(profile.link, turn, error);
         if (i) json << L',';
         json << L"{\"id\":" << JsonQuote(profile.id)
             << L",\"name\":" << JsonQuote(profile.name.empty() ? ProfileName(profile.link) : profile.name)
@@ -1071,18 +982,18 @@ std::wstring ProfileStateJson() {
             << L",\"subscriptionId\":"
             << (profile.subscriptionId.empty() ? L"null" : JsonQuote(profile.subscriptionId))
             << L",\"subscriptionName\":" << JsonQuote(subscriptionNames[profile.subscriptionId])
-            << L",\"type\":" << JsonQuote(isTurn ? L"turnrelay" : isOlcrtc ? L"olcrtc" :
+            << L",\"type\":" << JsonQuote(isOlcrtc ? L"olcrtc" :
                 (vless.protocol.empty() ? L"vless" : vless.protocol))
-            << L",\"address\":" << JsonQuote(isTurn ? turn.server : isOlcrtc ? olcrtc.room : vless.address)
+            << L",\"address\":" << JsonQuote(isOlcrtc ? olcrtc.room : vless.address)
             << L",\"port\":" << (isOlcrtc ? 0 : vless.port)
             << L",\"network\":" << JsonQuote(isOlcrtc ? olcrtc.transport :
                 vless.query[L"type"])
-            << L",\"security\":" << JsonQuote(isTurn ? L"turnrelay" : isOlcrtc ? L"olcrtc" :
+            << L",\"security\":" << JsonQuote(isOlcrtc ? L"olcrtc" :
                 vless.query[L"security"])
             << L",\"sni\":" << JsonQuote(vless.query.count(L"sni") ? vless.query[L"sni"] : L"")
             << L",\"provider\":" << JsonQuote(isOlcrtc ? olcrtc.provider : L"")
             << L",\"transport\":" << JsonQuote(isOlcrtc ? olcrtc.transport : L"")
-            << L",\"room\":" << JsonQuote(isTurn ? turn.links : isOlcrtc ? olcrtc.room : L"")
+            << L",\"room\":" << JsonQuote(isOlcrtc ? olcrtc.room : L"")
             << L",\"link\":" << JsonQuote(profile.link) << L'}';
     }
     json << L"],\"subscriptions\":[";
@@ -1310,7 +1221,7 @@ bool SaveStore() {
     }
     file << L"L\t" << g_updateLastCheck << L"\n";
     // Временный файл пишем через CreateFileW: дескриптор CRT-потока наследуется дочерними
-    // процессами (xray, olcrtc, turnrelay запускаются с bInheritHandles=TRUE в других потоках),
+    // процессами (xray, olcrtc запускаются с bInheritHandles=TRUE в других потоках),
     // и тогда переименование и удаление файла завершаются ошибкой, а файл остаётся на диске.
     const std::string bytes = WideToUtf8(file.str());
     HANDLE handle = CreateFileW(tempPath.c_str(), GENERIC_WRITE,
@@ -1582,14 +1493,13 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
         << L",{\"tag\":\"dns-out\",\"protocol\":\"dns\"}],"
         << L"\"routing\":{\"domainStrategy\":\"IPIfNonMatch\",\"rules\":[";
     if (!socksOnly && !vless) {
-        // olcrtc/turnrelay — обычные процессы: их собственный трафик (сигнализация, TURN,
+        // olcrtc — обычный процесс: его собственный трафик (сигнализация, TURN,
         // подключение к серверу) попадает в TUN. Без этого правила TCP уходит в outbound
         // socks 127.0.0.1:10808, то есть обратно в то же ядро, и получается петля.
         // Такие соединения отправляем напрямую (freedom привязан к физическому интерфейсу).
         config << L"{\"type\":\"field\",\"outboundTag\":\"direct\",\"process\":["
             << JsonQuote(ProcessRulePath(g_root + L"\\olcrtc\\")) << L','
-            << JsonQuote(ProcessRulePath(g_root + L"\\turnrelay\\")) << L','
-            << L"\"olcrtc\",\"turnrelay-proxy\"]},";
+            << L"\"olcrtc\"]},";
     }
     if (splitExclude) {
         // «Все, кроме выбранных»: выбранные программы идут напрямую, минуя прокси.
@@ -2010,9 +1920,6 @@ bool ProbeProfile(const Profile& profile, unsigned index, int& latency, std::wst
     Olcrtc olcrtc;
     bool isOlcrtc = false;
     if (!ParseProfile(profile.link, vless, olcrtc, isOlcrtc, error)) return false;
-    Turnrelay turn;
-    const bool isTurn = IsTurnrelayLink(profile.link) &&
-        ParseTurnrelay(profile.link, turn, error);
     const int port = 20000 + static_cast<int>((index + g_pingConfigSequence.fetch_add(1)) % 30000);
     const std::wstring suffix = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(port);
     const std::wstring configPath = g_dataDir + L"\\ping-" + suffix +
@@ -2025,13 +1932,7 @@ bool ProbeProfile(const Profile& profile, unsigned index, int& latency, std::wst
         DeleteFileW(configPath.c_str());
     };
 
-    if (isTurn) {
-        if (!StartChild(g_root + L"\\turnrelay\\turnrelay-proxy.exe", BuildTurnrelayArgs(turn, port),
-            L"turnrelay-ping", process, logThread, error)) {
-            cleanup();
-            return false;
-        }
-    } else if (isOlcrtc) {
+    if (isOlcrtc) {
         if (!WriteUtf8File(configPath, BuildOlcrtcYaml(olcrtc, port))) {
             error = L"Не удалось записать временную конфигурацию olcrtc";
             cleanup();
@@ -2065,7 +1966,7 @@ bool ProbeProfile(const Profile& profile, unsigned index, int& latency, std::wst
         }
     }
     started = true;
-    const ULONGLONG deadline = GetTickCount64() + (isOlcrtc || isTurn ? 90000 : 15000);
+    const ULONGLONG deadline = GetTickCount64() + (isOlcrtc ? 90000 : 15000);
     while (!g_cancelPing.load() && GetTickCount64() < deadline) {
         if (WaitForSingleObject(process, 0) != WAIT_TIMEOUT) {
             error = L"Ядро завершилось во время запуска проверки";
@@ -2255,7 +2156,7 @@ void StartLatencyProbe() {
         QueueLog(L"ping", error);
         return;
     }
-    const int port = (isOlcrtc || IsTurnrelayLink(active->link)) ? 10808 : 10809;
+    const int port = isOlcrtc ? 10808 : 10809;
     const std::uint64_t generation = ++g_latencyGeneration;
     if (!StartManagedWorker([generation, port]() {
         const SOCKET sock = OpenSocksSocket(port);
@@ -2394,13 +2295,12 @@ void HandleConnectResults() {
             continue;
         }
         std::wstring error;
-        if (result.isOlcrtc || result.isTurnrelay) {
+        if (result.isOlcrtc) {
             // Внешнее ядро с локальным SOCKS5 на 127.0.0.1:10808; хранится в g_olcrtcProcess.
-            const bool turn = result.isTurnrelay;
-            g_externalCoreName = turn ? L"turnrelay" : L"olcrtc";
-            const std::wstring relativeExe = turn ? L"turnrelay\\turnrelay-proxy.exe" : L"olcrtc\\olcrtc.exe";
+            g_externalCoreName = L"olcrtc";
+            const std::wstring relativeExe = L"olcrtc\\olcrtc.exe";
             const std::wstring coreExe = g_root + L"\\" + relativeExe;
-            const std::wstring coreArgs = turn ? result.turnArgs : L"\"" + g_olcrtcConfigPath + L"\"";
+            const std::wstring coreArgs = L"\"" + g_olcrtcConfigPath + L"\"";
             if (GetFileAttributesW(coreExe.c_str()) == INVALID_FILE_ATTRIBUTES ||
                 !StartChild(coreExe, coreArgs, g_externalCoreName,
                     g_olcrtcProcess, g_olcrtcLogThread, error)) {
@@ -2593,11 +2493,7 @@ void OnConnect(const std::wstring& profileId) {
         std::wstring prepareError;
         bool isOlcrtc = false;
         ConnectResult result = { generation, profileId, L"", isOlcrtc };
-        Turnrelay turn;
-        bool isTurn = false;
         if (!ParseProfile(link, vless, olcrtc, isOlcrtc, prepareError)) {
-            result.error = prepareError;
-        } else if ((isTurn = IsTurnrelayLink(link)) && !ParseTurnrelay(link, turn, prepareError)) {
             result.error = prepareError;
         } else if (mode == L"socks5" && !IsLocalPortAvailable(10809)) {
             result.error = L"Локальный порт 10809 уже занят. Закройте приложение, использующее этот порт.";
@@ -2606,7 +2502,7 @@ void OnConnect(const std::wstring& profileId) {
         } else {
             const bool socksOnly = mode == L"socks5";
             if (!WriteUtf8File(g_configPath, BuildXrayConfig(
-                (isOlcrtc || isTurn) ? nullptr : &vless, (isOlcrtc || isTurn) ? 10808 : 0, socksOnly, 10809, &splitConfig))) {
+                isOlcrtc ? nullptr : &vless, isOlcrtc ? 10808 : 0, socksOnly, 10809, &splitConfig))) {
                 result.error = L"Не удалось записать конфигурацию Xray";
             } else {
                 DWORD exitCode = ERROR_PROCESS_ABORTED;
@@ -2618,8 +2514,6 @@ void OnConnect(const std::wstring& profileId) {
             }
         }
         result.isOlcrtc = isOlcrtc;
-        result.isTurnrelay = isTurn;
-        if (isTurn) result.turnArgs = BuildTurnrelayArgs(turn, 10808);
         {
             std::lock_guard<std::mutex> lock(g_asyncMutex);
             g_connectResults.push_back(std::move(result));
@@ -2822,7 +2716,7 @@ ParsedSubscription ParseSubscriptionText(const std::wstring& raw) {
                 schemes[index].scheme == L"trojan" || schemes[index].scheme == L"ss" ||
                 schemes[index].scheme == L"socks" || schemes[index].scheme == L"socks5" ||
                 schemes[index].scheme == L"http" || schemes[index].scheme == L"https" ||
-                schemes[index].scheme == L"olcrtc" || schemes[index].scheme == L"turnrelay") {
+                schemes[index].scheme == L"olcrtc") {
                 ParsedSubscriptionLink parsedLink = { link, schemes[index].scheme, localName };
                 if (parsedLink.name.empty()) parsedLink.name = ProfileName(link);
                 parsed.supported.push_back(std::move(parsedLink));
@@ -3602,7 +3496,7 @@ void ApplySubscriptionResult(SubscriptionLoadResult result) {
         std::wstring message = result.error;
         if (result.ok)
             message = result.parsed.unsupported
-                ? L"Подписка не содержит поддерживаемых ссылок vless://, olcrtc:// или turnrelay://"
+                ? L"Подписка не содержит поддерживаемых ссылок vless:// или olcrtc://"
                 : L"В ответе подписки не найдены ссылки серверов";
         if (result.isNew) {
             g_subscriptions.erase(std::remove_if(g_subscriptions.begin(), g_subscriptions.end(),
@@ -3823,7 +3717,7 @@ std::wstring ImportText(const std::wstring& input) {
 
     const ParsedSubscription parsed = ParseSubscriptionText(text);
     if (parsed.supported.empty())
-        return ResultJson(false, L"Не найдены ссылки vless://, olcrtc:// или turnrelay://");
+        return ResultJson(false, L"Не найдены ссылки vless:// или olcrtc://");
 
     unsigned added = 0;
     std::wstring firstError;
@@ -4097,11 +3991,10 @@ std::wstring ListRunningProcessesJson(bool includeSystem, const std::wstring& qu
             const std::wstring lowerPath = Lower(path);
             if (!IsValidSplitPath(path)) continue;
             if (!includeSystem && lowerPath.compare(0, systemPrefix.size(), systemPrefix) == 0) continue;
-            // Ядра NodeTun (xray, olcrtc, turnrelay) уже обходят туннель сами.
+            // Ядра NodeTun (xray, olcrtc) уже обходят туннель сами.
             if (lowerPath.compare(0, corePrefix.size(), corePrefix) == 0 &&
                 (lowerPath.find(L"\\xray\\", corePrefix.size()) == corePrefix.size() ||
-                 lowerPath.find(L"\\olcrtc\\", corePrefix.size()) == corePrefix.size() ||
-                 lowerPath.find(L"\\turnrelay\\", corePrefix.size()) == corePrefix.size())) continue;
+                 lowerPath.find(L"\\olcrtc\\", corePrefix.size()) == corePrefix.size())) continue;
             if (!seen.insert(lowerPath).second) continue;
             const std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
             if (!needle.empty() && Lower(name).find(needle) == std::wstring::npos &&

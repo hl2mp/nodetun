@@ -1,7 +1,7 @@
 {
   "name": "nodetun-win64",
   "version": "1.0.0",
-  "description": "The Windows client uses the existing `code.html` UI, WebView2, and the bundled\r `xray` / `olcrtc` / `turnrelay-proxy` executables.",
+  "description": "The Windows client uses the existing `code.html` UI, WebView2, and the bundled\r `xray` / `olcrtc` executables.",
   "main": "dev-mock.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"

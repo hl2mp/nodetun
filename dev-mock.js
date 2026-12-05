@@ -785,11 +785,10 @@ setThemeMode: function (mode) {
 
     saveProfile: function (id, link, name) {
       var isOlcrtc = link.indexOf('olcrtc://') === 0;
-      var isTurnrelay = link.indexOf('turnrelay://') === 0;
       var xrayProtocols = ['vless://', 'vmess://', 'trojan://', 'ss://', 'socks://', 'socks5://', 'http://', 'https://'];
       var isXray = xrayProtocols.some(function (prefix) { return link.indexOf(prefix) === 0; });
-      if (!isXray && !isOlcrtc && !isTurnrelay) {
-        return JSON.stringify({ ok: false, message: 'Поддерживаются ссылки xray://, olcrtc:// и turnrelay://' });
+      if (!isXray && !isOlcrtc) {
+        return JSON.stringify({ ok: false, message: 'Поддерживаются ссылки xray:// и olcrtc://' });
       }
       var proto = 'vless';
       if (isXray) {
@@ -803,18 +802,18 @@ setThemeMode: function (mode) {
       if (existing) {
         existing.link = link;
         existing.name = name;
-        existing.type = isOlcrtc ? 'olcrtc' : isTurnrelay ? 'turnrelay' : proto;
+        existing.type = isOlcrtc ? 'olcrtc' : proto;
       } else {
         var newId = 'manual-' + Math.random().toString(36).substr(2, 9);
         state.model.profiles.push({
           id: newId,
-          name: name || (isOlcrtc ? 'OLCRTC Сервер' : isTurnrelay ? 'TURNRELAY Сервер' : proto.toUpperCase() + ' Сервер'),
+          name: name || (isOlcrtc ? 'OLCRTC Сервер' : proto.toUpperCase() + ' Сервер'),
           link: link,
           source: 'manual',
           fromSubscription: false,
           subscriptionId: null,
           subscriptionName: '',
-          type: isOlcrtc ? 'olcrtc' : isTurnrelay ? 'turnrelay' : proto,
+          type: isOlcrtc ? 'olcrtc' : proto,
           detail: isOlcrtc ? 'olcrtc · JITSI / datachannel' : '1.2.3.4:443 · ' + proto.toUpperCase(),
           address: '1.2.3.4',
           port: 443,

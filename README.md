@@ -1,7 +1,7 @@
 # NodeTun for Windows
 
 The Windows client uses the existing `code.html` UI, WebView2, and the bundled
-`xray` / `olcrtc` / `turnrelay-proxy` executables.
+`xray` / `olcrtc` executables.
 
 ## Build
 
@@ -15,17 +15,12 @@ workload and the WebView2 Runtime. Then run from the repository root:
 
 The build produces `NodeTun.exe` beside `code.html`, with the Android
 launcher icon embedded as the Windows application icon. Keep the `flags`
-directory, `flags-LICENSE.txt`, and the `xray`, `olcrtc` and `turnrelay` directories next
+directory, `flags-LICENSE.txt`, and the `xray` and `olcrtc` directories next
 to the executable. Country flags in profile names are rendered from local SVG
 assets and work offline.
 
 ## Current scope
 
-- turnrelay profiles (`turnrelay://PASSWORD@HOST:PORT?CALL_LINK[#name]`) run
-  `turnrelay\turnrelay-proxy.exe -server HOST:PORT -password PASSWORD -links CALL_LINK
-  -listen 127.0.0.1:10808` as a local SOCKS5 upstream for Xray, exactly like olcrtc.
-  They can be added manually (the TURNRELAY tab in the profile editor), imported from
-  the clipboard or from subscriptions.
 - VLESS and olcrtc links can be imported from the clipboard or edited manually.
 - HTTP(S) subscriptions support plain text or Base64 responses, `#name`,
   `#refresh`, `#support-url`, and per-server `##name` directives. Refresh
@@ -59,7 +54,7 @@ assets and work offline.
 - After Windows resumes from sleep or hibernation, the app waits five seconds
   and tests the active local SOCKS tunnel in a background worker. If traffic is
   still unavailable after retries, it restarts the active profile.
-- Every `xray.exe`, `olcrtc.exe` and `turnrelay-proxy.exe` child process belongs to a Windows Job Object
+- Every `xray.exe` and `olcrtc.exe` child process belongs to a Windows Job Object
   with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, including validation and ping
   processes, so terminating NodeTun cannot leave a tunnel core running.
 - Profile preparation and `xray run -test` run in background workers. Process
