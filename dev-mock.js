@@ -382,6 +382,8 @@
     // возврат после проверки профилей.
     if (state.model.activeProfileId) startLatencyTick();
     else stopLatencyTick();
+    if (state.model.activeProfileId) startTrafficTick();
+    else { stopTrafficTick(); emitTraffic(false, 0, 0); }
   }
 
   /**
@@ -394,6 +396,8 @@
   function clearActive() {
     state.model.activeProfileId = '';
     stopLatencyTick();
+    stopTrafficTick();
+    emitTraffic(false, 0, 0);
   }
 
   // ------------------------------------------------------------ отклик
@@ -451,6 +455,69 @@
       }
       emitVpn('connected', '');
     }, LATENCY_STEP_MS);
+  }
+
+  // ------------------------------------------------------------ трафик
+
+  /*
+   * Статистика трафика под таймером.
+   *
+   * Сервис раз в ~1.5 с опрашивает StatsService Xray и шлёт window.onTrafficStats
+   * со скоростью (байт/с) и накопительными счётчиками. Мок повторяет форму
+   * события и ритм, чтобы блок «↓/↑ · Использовано» было чем наполнить в демо.
+   */
+
+  /** Пауза между опросами — столько же, сколько TRAFFIC_TIMER в сервисе. */
+  var TRAFFIC_STEP_MS = 1500;
+
+  var trafficTimer = null;
+  var trafficTick = 0;
+  var trafficTotalIn = 0;
+  var trafficTotalOut = 0;
+
+  /** Стабильная «база» из id профиля: одинаковая подписка выглядит одинаково. */
+  function trafficBase(id) {
+    var h = 0;
+    id = id || 'demo';
+    for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) & 0x7fffffff;
+    return h;
+  }
+
+  function emitTraffic(found, down, up) {
+    if (!window.onTrafficStats) return;
+    window.onTrafficStats(JSON.stringify({
+      found: !!found,
+      down: down || 0,
+      up: up || 0,
+      totalDown: trafficTotalIn,
+      totalUp: trafficTotalOut
+    }));
+  }
+
+  function stopTrafficTick() {
+    if (trafficTimer) clearInterval(trafficTimer);
+    trafficTimer = null;
+    trafficTick = 0;
+    trafficTotalIn = 0;
+    trafficTotalOut = 0;
+  }
+
+  function startTrafficTick() {
+    stopTrafficTick();
+    var base = trafficBase(state.model.activeProfileId);
+    // Стартовый «накопленный» объём, чтобы строка не была пустой на первом тике.
+    trafficTotalIn = 2 * 1024 * 1024 + (base % (40 * 1024 * 1024));
+    trafficTotalOut = 256 * 1024 + (base % (8 * 1024 * 1024));
+    trafficTimer = setInterval(function () {
+      if (state.vpnState !== 'connected' || !state.model.activeProfileId) return;
+      trafficTick += 1;
+      var wobble = ((trafficTick * 53 + base) % 200) / 100; // 0..2
+      var down = Math.floor(300 * 1024 + wobble * 900 * 1024); // ~0.3..2.1 МБ/с
+      var up = Math.floor(40 * 1024 + wobble * 220 * 1024);     // ~40..480 КБ/с
+      trafficTotalIn += down * (TRAFFIC_STEP_MS / 1000);
+      trafficTotalOut += up * (TRAFFIC_STEP_MS / 1000);
+      emitTraffic(true, down, up);
+    }, TRAFFIC_STEP_MS);
   }
 
   // ------------------------------------------------------- проверка профилей

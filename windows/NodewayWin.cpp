@@ -73,11 +73,13 @@ const UINT WM_APP_UPDATE_PROGRESS = WM_APP + 13;
 const UINT WM_APP_UPDATE_DOWNLOADED = WM_APP + 14;
 const UINT WM_APP_UPDATE_NOT_AVAILABLE = WM_APP + 15;
 const UINT WM_APP_UPDATE_ERROR = WM_APP + 16;
+const UINT WM_APP_TRAFFIC = WM_APP + 17;
 const UINT CONNECT_TIMER = 1;
 const UINT SUBSCRIPTION_TIMER = 2;
 const UINT LATENCY_TIMER = 3;
 const UINT RESUME_TIMER = 4;
 const UINT SPLASH_TIMER = 5;
+const UINT TRAFFIC_TIMER = 6;
 
 struct Profile {
     std::wstring id;
@@ -168,6 +170,11 @@ struct ConnectResult {
     std::wstring error;
     bool isOlcrtc = false;
 };
+struct TrafficSample {
+    ULONGLONG in = 0;
+    ULONGLONG out = 0;
+    bool ok = false;
+};
 struct ManagedWorker {
     std::thread thread;
     std::shared_ptr<std::atomic<bool>> done;
@@ -208,6 +215,15 @@ std::vector<ConnectResult> g_connectResults;
 std::vector<ResumeResult> g_resumeResults;
 std::atomic<std::uint64_t> g_connectGeneration(0);
 std::atomic<std::uint64_t> g_resumeGeneration(0);
+ULONGLONG g_trafficPrevIn = 0;
+ULONGLONG g_trafficPrevOut = 0;
+ULONGLONG g_trafficPrevTick = 0;
+ULONGLONG g_trafficTotalIn = 0;
+ULONGLONG g_trafficTotalOut = 0;
+bool g_trafficHaveBaseline = false;
+int g_apiPort = 0;
+std::atomic<bool> g_trafficQueryInFlight(false);
+std::vector<TrafficSample> g_trafficSamples;
 bool g_resumeCheckInFlight = false;
 std::wstring g_resumeProfileId;
 HANDLE g_xrayProcess = nullptr;
@@ -1355,7 +1371,8 @@ std::wstring SplitProcessList(const std::vector<std::wstring>& apps) {
 }
 
 std::wstring BuildXrayConfig(const Vless* vless, int socksPort,
-    bool socksOnly = false, int listenPort = 10809, const SplitConfig* split = nullptr) {
+    bool socksOnly = false, int listenPort = 10809, const SplitConfig* split = nullptr,
+    int apiPort = 0) {
     const bool splitExclude = split && !socksOnly && split->mode == L"exclude" && !split->apps.empty();
     const bool splitAllow = split && !socksOnly && split->mode == L"allow" && !split->apps.empty();
     std::wstring outbound;
@@ -1476,7 +1493,15 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     }
 
     std::wostringstream config;
-    config << L"{\"log\":{\"loglevel\":\"warning\"},\"inbounds\":[";
+    config << L"{\"log\":{\"loglevel\":\"warning\"}";
+    if (apiPort > 0) {
+        config << L",\"stats\":{},"
+            << L"\"policy\":{\"system\":{\"statsInboundUplink\":true,\"statsInboundDownlink\":true,"
+            << L"\"statsOutboundUplink\":true,\"statsOutboundDownlink\":true}},"
+            << L"\"api\":{\"tag\":\"api\",\"listen\":\"127.0.0.1:" << apiPort
+            << L"\",\"services\":[\"StatsService\"]}";
+    }
+    config << L",\"inbounds\":[";
     if (!socksOnly) {
         config << L"{\"tag\":\"tun-in\",\"protocol\":\"tun\",\"settings\":{"
             << L"\"name\":\"NodeTun\",\"desc\":\"NodeTun\",\"mtu\":1300,"
@@ -1580,7 +1605,7 @@ bool AssignToChildJob(HANDLE process) {
 }
 
 std::wstring CaptureCommand(const std::wstring& executable, const std::wstring& arguments,
-    DWORD* exitCode = nullptr, DWORD timeoutMs = 10000) {
+    DWORD* exitCode = nullptr, DWORD timeoutMs = 10000, bool firstLineOnly = true) {
     if (exitCode) *exitCode = ERROR_PROCESS_ABORTED;
     SECURITY_ATTRIBUTES security = { sizeof(security), nullptr, TRUE };
     HANDLE readPipe = nullptr, writePipe = nullptr;
@@ -1616,6 +1641,7 @@ std::wstring CaptureCommand(const std::wstring& executable, const std::wstring& 
     if (exitCode) GetExitCodeProcess(processInfo.hProcess, exitCode);
     CloseHandle(processInfo.hThread);
     CloseHandle(processInfo.hProcess);
+    if (!firstLineOnly) return Trim(output);
     std::wistringstream lines(output);
     std::wstring first;
     std::getline(lines, first);
@@ -2280,6 +2306,7 @@ void HandleResumeResults() {
 
 bool StartXray(const std::wstring& profileId, std::wstring& error);
 void StopTunnel();
+void ResetTrafficStats();
 
 void HandleConnectResults() {
     std::vector<ConnectResult> results;
@@ -2323,6 +2350,9 @@ void HandleConnectResults() {
 void StopTunnel() {
     KillTimer(g_window, CONNECT_TIMER);
     KillTimer(g_window, LATENCY_TIMER);
+    KillTimer(g_window, TRAFFIC_TIMER);
+    g_apiPort = 0;
+    ResetTrafficStats();
     ++g_latencyGeneration;
     ++g_connectGeneration;
     g_latencyProbeInFlight = false;
@@ -2403,6 +2433,116 @@ void NotifyError(const std::wstring& message) {
     NotifyState(L"error", message);
     NotifyProfiles();
     QueueLog(L"app", message);
+}
+
+// Сбрасывает накопленные значения перед новым подключением.
+void ResetTrafficStats() {
+    g_trafficPrevIn = 0;
+    g_trafficPrevOut = 0;
+    g_trafficPrevTick = 0;
+    g_trafficTotalIn = 0;
+    g_trafficTotalOut = 0;
+    g_trafficHaveBaseline = false;
+}
+
+// Достаёт значение конкретной статистики из JSON-вывода `xray api statsquery`.
+// Значение может быть как строкой ("value": "123"), так и числом ("value": 123).
+ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name) {
+    const std::size_t namePos = json.find(name);
+    if (namePos == std::wstring::npos) return 0;
+    const std::size_t valuePos = json.find(L"value", namePos);
+    if (valuePos == std::wstring::npos) return 0;
+    const std::size_t colon = json.find(L':', valuePos);
+    if (colon == std::wstring::npos) return 0;
+    std::size_t i = colon + 1;
+    while (i < json.size() && (json[i] == L' ' || json[i] == L'\t' ||
+        json[i] == L'\r' || json[i] == L'\n')) ++i;
+    std::wstring number;
+    if (i < json.size() && json[i] == L'"') {
+        const std::size_t end = json.find(L'"', i + 1);
+        if (end == std::wstring::npos) return 0;
+        number = json.substr(i + 1, end - i - 1);
+    } else {
+        const std::size_t start = i;
+        while (i < json.size() && iswdigit(json[i])) ++i;
+        number = json.substr(start, i - start);
+    }
+    if (number.empty()) return 0;
+    try {
+        return std::stoull(number);
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Запускает фоновый опрос статистики Xray (StatsService) через `xray api statsquery`.
+void RequestTrafficQuery() {
+    if (g_apiPort <= 0 || g_shuttingDown.load()) return;
+    if (g_trafficQueryInFlight.exchange(true)) return;
+    std::wstring error;
+    if (!StartManagedWorker([]() {
+        TrafficSample sample;
+        const int port = g_apiPort;
+        if (port > 0) {
+            const std::wstring arguments =
+                L"api statsquery --server=127.0.0.1:" + std::to_wstring(port) +
+                L" -pattern \"outbound>>>proxy>>>traffic>>>\"";
+            DWORD exitCode = ERROR_PROCESS_ABORTED;
+            const std::wstring output = CaptureCommand(
+                g_root + L"\\xray\\xray.exe", arguments, &exitCode, 2000, false);
+            if (exitCode == 0) {
+                sample.out = ParseStatValue(output, L"outbound>>>proxy>>>traffic>>>uplink");
+                sample.in = ParseStatValue(output, L"outbound>>>proxy>>>traffic>>>downlink");
+                sample.ok = true;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_asyncMutex);
+            g_trafficSamples.push_back(sample);
+        }
+        g_trafficQueryInFlight = false;
+        if (!g_shuttingDown.load() && g_window)
+            PostMessageW(g_window, WM_APP_TRAFFIC, 0, 0);
+    }, error)) {
+        g_trafficQueryInFlight = false;
+    }
+}
+
+// Обрабатывает результаты опроса в UI-потоке: считает скорость и передаёт в WebView.
+void HandleTrafficResults() {
+    std::vector<TrafficSample> samples;
+    {
+        std::lock_guard<std::mutex> lock(g_asyncMutex);
+        samples.swap(g_trafficSamples);
+    }
+    if (samples.empty()) return;
+    const TrafficSample& sample = samples.back();
+    if (!sample.ok) {
+        ExecuteScript(L"window.onTrafficStats&&window.onTrafficStats({\"found\":false});");
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG downBps = 0;
+    ULONGLONG upBps = 0;
+    if (g_trafficHaveBaseline && now > g_trafficPrevTick) {
+        const ULONGLONG elapsed = now - g_trafficPrevTick;
+        const ULONGLONG din = sample.in >= g_trafficPrevIn ? sample.in - g_trafficPrevIn : 0;
+        const ULONGLONG dout = sample.out >= g_trafficPrevOut ? sample.out - g_trafficPrevOut : 0;
+        downBps = din * 1000 / elapsed;
+        upBps = dout * 1000 / elapsed;
+    }
+    g_trafficPrevIn = sample.in;
+    g_trafficPrevOut = sample.out;
+    g_trafficPrevTick = now;
+    g_trafficHaveBaseline = true;
+    g_trafficTotalIn = sample.in;
+    g_trafficTotalOut = sample.out;
+    std::wostringstream script;
+    script << L"window.onTrafficStats&&window.onTrafficStats({\"found\":true,"
+        << L"\"down\":" << downBps << L",\"up\":" << upBps
+        << L",\"totalDown\":" << g_trafficTotalIn
+        << L",\"totalUp\":" << g_trafficTotalOut << L"});";
+    ExecuteScript(script.str());
 }
 
 bool IsSocksReady(int port) {
@@ -2501,8 +2641,10 @@ void OnConnect(const std::wstring& profileId) {
             result.error = L"Не удалось записать конфигурацию olcrtc";
         } else {
             const bool socksOnly = mode == L"socks5";
+            int apiPort = IsLocalPortAvailable(10085) ? 10085 : 0;
+            g_apiPort = apiPort;
             if (!WriteUtf8File(g_configPath, BuildXrayConfig(
-                isOlcrtc ? nullptr : &vless, isOlcrtc ? 10808 : 0, socksOnly, 10809, &splitConfig))) {
+                isOlcrtc ? nullptr : &vless, isOlcrtc ? 10808 : 0, socksOnly, 10809, &splitConfig, apiPort))) {
                 result.error = L"Не удалось записать конфигурацию Xray";
             } else {
                 DWORD exitCode = ERROR_PROCESS_ABORTED;
@@ -4766,6 +4908,8 @@ void OnTimer() {
     NotifyState(L"connected", g_connectionMode == L"socks5"
         ? L"SOCKS5-сервер запущен" : L"VPN-туннель запущен");
     SetTimer(g_window, LATENCY_TIMER, 60000, nullptr);
+    ResetTrafficStats();
+    SetTimer(g_window, TRAFFIC_TIMER, 1500, nullptr);
     g_connectStage = 0;
     NotifyProfiles();
 }
@@ -4861,10 +5005,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_APP_RESUME_RESULT:
         HandleResumeResults();
         return 0;
+    case WM_APP_TRAFFIC:
+        HandleTrafficResults();
+        return 0;
     case WM_TIMER:
         if (wParam == CONNECT_TIMER) OnTimer();
         else if (wParam == SUBSCRIPTION_TIMER) OnSubscriptionTimer();
         else if (wParam == LATENCY_TIMER) StartLatencyProbe();
+        else if (wParam == TRAFFIC_TIMER) RequestTrafficQuery();
         else if (wParam == RESUME_TIMER) {
             KillTimer(window, RESUME_TIMER);
             StartResumeCheck();

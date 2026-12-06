@@ -415,6 +415,36 @@
       margin-top: 4px;
       min-height: 18px;
     }
+    .traffic-win {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: var(--r-control);
+      background: var(--surface-card-secondary);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 180px;
+    }
+    .traffic-speeds {
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+    .traffic-item { display: inline-flex; align-items: center; gap: 5px; }
+    .traffic-arrow { font-size: 12px; line-height: 1; }
+    .traffic-arrow.down { color: #4caf7d; }
+    .traffic-arrow.up { color: #4a90e2; }
+    .traffic-total {
+      font-size: 11px;
+      text-align: center;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
     .status-hint-win {
       font-size: 12px;
       color: var(--text-tertiary);
@@ -1210,6 +1240,13 @@
               </div>
 
               <div class="uptime-win" id="uptime">00:00:00</div>
+              <div class="traffic-win" id="traffic" hidden>
+                <div class="traffic-speeds">
+                  <span class="traffic-item"><span class="traffic-arrow down">↓</span><span id="trafficDown">0 Б/с</span></span>
+                  <span class="traffic-item"><span class="traffic-arrow up">↑</span><span id="trafficUp">0 Б/с</span></span>
+                </div>
+                <div class="traffic-total" id="trafficTotal"></div>
+              </div>
               <div class="latency-win" id="latency"></div>
               <div class="status-hint-win" id="statusHint">Выберите профиль и нажмите кнопку питания</div>
             </div>
@@ -2139,7 +2176,7 @@
   let themeMode = 'system';
   let currentPage = 'pageHome';
 
-  const IDS = ['powerBtn', 'powerBtnRing', 'uptime', 'latency', 'statusText', 'statusHint', 'statusChip', 'subscriptions', 'localGroup',
+  const IDS = ['powerBtn', 'powerBtnRing', 'uptime', 'latency', 'traffic', 'trafficDown', 'trafficUp', 'trafficTotal', 'statusText', 'statusHint', 'statusChip', 'subscriptions', 'localGroup',
     'subAdmin', 'contentArea', 'logBody', 'logCard', 'selectedPingBtn', 'journalRow', 'journalSwitch', 'journalDisabledState', 'scrim',
     'hwidRow', 'hwidSwitch', 'hwidValue',
     'sheet', 'themeSheet', 'themeRow', 'themeValue', 'connectionModeRow', 'connectionModeValue', 'connectionModeAddress',
@@ -2273,6 +2310,7 @@
   }
 
   function renderLatency() {
+    if (state !== 'connected') el.traffic.hidden = true;
     if (ping.running) { el.latency.textContent = 'Проверяем'; return; }
     el.latency.textContent = state === 'connected' && latencyMs > 0 ? 'Отклик через туннель: ' + latencyMs + ' мс' : '';
   }
@@ -3842,6 +3880,31 @@ renderingEditName = false;
     renderTheme();
   };
   window.onOlcrtcVersion = v => { el.olcrtcVersion.textContent = v || '—'; };
+
+  const formatRate = bps => {
+    bps = Number(bps) || 0;
+    if (bps < 1024) return bps + ' Б/с';
+    if (bps < 1048576) return (bps / 1024).toFixed(0) + ' КБ/с';
+    if (bps < 1073741824) return (bps / 1048576).toFixed(1) + ' МБ/с';
+    return (bps / 1073741824).toFixed(2) + ' ГБ/с';
+  };
+  const formatUsage = bytes => {
+    bytes = Number(bytes) || 0;
+    if (bytes < 1024) return bytes + ' Б';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(0) + ' КБ';
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' МБ';
+    return (bytes / 1073741824).toFixed(2) + ' ГБ';
+  };
+  window.onTrafficStats = data => {
+    const d = parse(data);
+    if (!d || !d.found) { el.traffic.hidden = true; return; }
+    el.traffic.hidden = false;
+    el.trafficDown.textContent = formatRate(d.down);
+    el.trafficUp.textContent = formatRate(d.up);
+    const down = Number(d.totalDown) || 0;
+    const up = Number(d.totalUp) || 0;
+    el.trafficTotal.textContent = 'Использовано: ↓ ' + formatUsage(down) + ' · ↑ ' + formatUsage(up);
+  };
 
   window.onJournalEnabled = applyJournalEnabled;
   window.onHwidEnabled = applyHwidEnabled;
