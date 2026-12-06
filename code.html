@@ -1724,6 +1724,21 @@
   const clear = node => { node.textContent = ''; };
   const keys = obj => Object.keys(obj);
   const dec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+  // base64url (UTF-8, без паддинга) — формат userinfo для ss:// (SIP002).
+  const b64urlEncode = s => {
+    const bytes = new TextEncoder().encode(s);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const b64urlDecode = s => {
+    let t = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    while (t.length % 4) t += '=';
+    const bin = atob(t);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  };
   const h = (tag, cls, text) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -3061,8 +3076,8 @@
       let userinfo, hostport;
       const at = body.indexOf('@');
       if (at >= 0) { userinfo = dec(body.slice(0, at)); hostport = body.slice(at + 1); }
-      else { try { const decd = atob(body); const a2 = decd.indexOf('@'); userinfo = decd.slice(0, a2); hostport = decd.slice(a2 + 1); } catch (e) { userinfo = ''; hostport = body; } }
-      if (userinfo.indexOf(':') < 0) { try { userinfo = atob(userinfo); } catch (e) {} }
+      else { try { const decd = b64urlDecode(body); const a2 = decd.indexOf('@'); userinfo = decd.slice(0, a2); hostport = decd.slice(a2 + 1); } catch (e) { userinfo = ''; hostport = body; } }
+      if (userinfo.indexOf(':') < 0) { try { userinfo = b64urlDecode(userinfo); } catch (e) {} }
       const ci = userinfo.indexOf(':');
       const method = ci >= 0 ? userinfo.slice(0, ci) : '';
       const password = ci >= 0 ? userinfo.slice(ci + 1) : userinfo;
@@ -3148,7 +3163,7 @@
     if (proto === 'shadowsocks') {
       const method = F('xrayMethod').value;
       const password = val('xrayPassword') || val('vlessId');
-      return 'ss://' + encodeURIComponent(method + ':' + password) + '@' + addr + ':' + port +
+      return 'ss://' + b64urlEncode(method + ':' + password) + '@' + addr + ':' + port +
         (name ? '#' + encodeURIComponent(name) : '');
     }
     if (proto === 'socks') {
