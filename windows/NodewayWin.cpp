@@ -250,7 +250,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.7";
+const std::wstring APP_VERSION = L"1.0.8";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -1534,8 +1534,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     config
         << L"{\"type\":\"field\",\"outboundTag\":\"direct\",\"ip\":["
         << L"\"10.90.57.0/24\",\"172.16.0.0/12\",\"192.168.0.0/16\","
-        << L"\"127.0.0.0/8\",\"169.254.0.0/16\",\"224.0.0.0/4\","
-        << L"\"::1/128\",\"fc00::/7\",\"fe80::/10\"]}";
+        << L"\"127.0.0.0/8\",\"169.254.0.0/16\",\"224.0.0.0/4\"]}";
     if (!socksOnly) {
         config << L",{\"type\":\"field\",\"inboundTag\":[\"tun-in\"],"
             << L"\"outboundTag\":\"dns-out\",\"port\":\"53\","
@@ -1551,7 +1550,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
         }
     }
     config << L"]},\"dns\":{\"servers\":[\"tcp://1.1.1.1\",\"tcp://8.8.8.8\"],"
-        << L"\"queryStrategy\":" << JsonQuote(vless ? L"UseIPv4" : L"UseIP");
+        << L"\"queryStrategy\":" << JsonQuote(L"UseIPv4");
     if (vless) {
         config << L",\"hosts\":{\"one.one.one.one\":[\"1.1.1.1\"],"
             << L"\"dns.google\":[\"8.8.8.8\"]}";
