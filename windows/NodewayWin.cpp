@@ -1551,7 +1551,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
         }
     }
     config << L"]},\"dns\":{\"servers\":[\"tcp://1.1.1.1\",\"tcp://8.8.8.8\"],"
-        << L"\"queryStrategy\":" << JsonQuote(vless ? L"UseIPv4" : L"UseIP");
+        << L"\"queryStrategy\":" << JsonQuote(vless ? L"UseSystem" : L"UseIPv4");
     if (vless) {
         config << L",\"hosts\":{\"one.one.one.one\":[\"1.1.1.1\"],"
             << L"\"dns.google\":[\"8.8.8.8\"]}";
