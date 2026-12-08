@@ -2421,7 +2421,7 @@
       return;
     }
     if (latencyProbeRunning || state === 'connecting' || state === 'disconnecting') return;
-    if (state === 'connected' && profile.id === model.activeProfileId) call('probeLatency');
+    if (state === 'connected') call('probeLatency');
     else startPing([profile.id], 'selected');
   }
 

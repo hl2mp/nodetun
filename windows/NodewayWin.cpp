@@ -4907,6 +4907,7 @@ void OnTimer() {
     g_connectedAt = UnixTimeMs();
     NotifyState(L"connected", g_connectionMode == L"socks5"
         ? L"SOCKS5-сервер запущен" : L"VPN-туннель запущен");
+    StartLatencyProbe();
     SetTimer(g_window, LATENCY_TIMER, 60000, nullptr);
     ResetTrafficStats();
     SetTimer(g_window, TRAFFIC_TIMER, 1500, nullptr);
