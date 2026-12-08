@@ -250,7 +250,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.7";
+const std::wstring APP_VERSION = L"1.0.9";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -1526,6 +1526,11 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
             << JsonQuote(ProcessRulePath(g_root + L"\\olcrtc\\")) << L','
             << L"\"olcrtc\"]},";
     }
+    // Трафик самого приложения NodeTun всегда идёт через туннель,
+    // даже при включённом раздельном туннелировании: правило ставится
+    // до правил разделения, поэтому first match гарантирует прокси.
+    config << L"{\"type\":\"field\",\"outboundTag\":\"proxy\",\"process\":["
+        << JsonQuote(ProcessRulePath(g_root + L"\\NodeTun.exe")) << L"]},";
     if (splitExclude) {
         // «Все, кроме выбранных»: выбранные программы идут напрямую, минуя прокси.
         config << L"{\"type\":\"field\",\"outboundTag\":\"direct\",\"process\":["
@@ -2445,34 +2450,54 @@ void ResetTrafficStats() {
     g_trafficHaveBaseline = false;
 }
 
-// Достаёт значение конкретной статистики из JSON-вывода `xray api statsquery`.
+// Суммирует значение статистики по всем исходящим маршрутам Xray.
 // Значение может быть как строкой ("value": "123"), так и числом ("value": 123).
 ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name) {
-    const std::size_t namePos = json.find(name);
-    if (namePos == std::wstring::npos) return 0;
-    const std::size_t valuePos = json.find(L"value", namePos);
-    if (valuePos == std::wstring::npos) return 0;
-    const std::size_t colon = json.find(L':', valuePos);
-    if (colon == std::wstring::npos) return 0;
-    std::size_t i = colon + 1;
-    while (i < json.size() && (json[i] == L' ' || json[i] == L'\t' ||
-        json[i] == L'\r' || json[i] == L'\n')) ++i;
-    std::wstring number;
-    if (i < json.size() && json[i] == L'"') {
-        const std::size_t end = json.find(L'"', i + 1);
-        if (end == std::wstring::npos) return 0;
-        number = json.substr(i + 1, end - i - 1);
-    } else {
-        const std::size_t start = i;
-        while (i < json.size() && iswdigit(json[i])) ++i;
-        number = json.substr(start, i - start);
+    ULONGLONG total = 0;
+    std::size_t namePos = 0;
+    while ((namePos = json.find(name, namePos)) != std::wstring::npos) {
+        const std::size_t valuePos = json.find(L"value", namePos + name.size());
+        const std::size_t nextNamePos = json.find(name, namePos + name.size());
+        if (valuePos == std::wstring::npos ||
+            (nextNamePos != std::wstring::npos && nextNamePos < valuePos)) {
+            namePos += name.size();
+            continue;
+        }
+        const std::size_t colon = json.find(L':', valuePos);
+        if (colon == std::wstring::npos) break;
+        std::size_t i = colon + 1;
+        while (i < json.size() && (json[i] == L' ' || json[i] == L'\t' ||
+            json[i] == L'\r' || json[i] == L'\n')) ++i;
+        std::size_t end = i;
+        if (i < json.size() && json[i] == L'"') {
+            end = json.find(L'"', i + 1);
+            if (end == std::wstring::npos) break;
+            ++i;
+        } else {
+            while (end < json.size() && iswdigit(json[end])) ++end;
+        }
+        ULONGLONG value = 0;
+        bool hasDigits = false;
+        for (std::size_t digitPos = i; digitPos < end; ++digitPos) {
+            if (!iswdigit(json[digitPos])) {
+                hasDigits = false;
+                break;
+            }
+            const ULONGLONG digit = static_cast<ULONGLONG>(json[digitPos] - L'0');
+            if (value > (~static_cast<ULONGLONG>(0) - digit) / 10) {
+                value = ~static_cast<ULONGLONG>(0);
+                break;
+            }
+            value = value * 10 + digit;
+            hasDigits = true;
+        }
+        if (hasDigits) {
+            const ULONGLONG maxValue = ~static_cast<ULONGLONG>(0);
+            total = total > maxValue - value ? maxValue : total + value;
+        }
+        namePos += name.size();
     }
-    if (number.empty()) return 0;
-    try {
-        return std::stoull(number);
-    } catch (...) {
-        return 0;
-    }
+    return total;
 }
 
 // Запускает фоновый опрос статистики Xray (StatsService) через `xray api statsquery`.
@@ -2486,13 +2511,13 @@ void RequestTrafficQuery() {
         if (port > 0) {
             const std::wstring arguments =
                 L"api statsquery --server=127.0.0.1:" + std::to_wstring(port) +
-                L" -pattern \"outbound>>>proxy>>>traffic>>>\"";
+                L" -pattern \"outbound>>>\"";
             DWORD exitCode = ERROR_PROCESS_ABORTED;
             const std::wstring output = CaptureCommand(
                 g_root + L"\\xray\\xray.exe", arguments, &exitCode, 2000, false);
             if (exitCode == 0) {
-                sample.out = ParseStatValue(output, L"outbound>>>proxy>>>traffic>>>uplink");
-                sample.in = ParseStatValue(output, L"outbound>>>proxy>>>traffic>>>downlink");
+                sample.out = ParseStatValue(output, L"traffic>>>uplink");
+                sample.in = ParseStatValue(output, L"traffic>>>downlink");
                 sample.ok = true;
             }
         }
