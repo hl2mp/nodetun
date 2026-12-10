@@ -250,7 +250,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.9";
+const std::wstring APP_VERSION = L"1.0.10";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -4106,7 +4106,7 @@ std::wstring ExtractIconDataUrl(const std::wstring& exePath, int size = 64) {
     for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biSize >> (i * 8)) & 0xFF));
     int32_t biWidth = size;
     for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biWidth >> (i * 8)) & 0xFF));
-    int32_t biHeight = -size;
+    int32_t biHeight = size;
     for (int i = 0; i < 4; ++i) bmp.push_back(static_cast<uint8_t>((biHeight >> (i * 8)) & 0xFF));
     bmp.push_back(1); bmp.push_back(0);
     bmp.push_back(32); bmp.push_back(0);
@@ -5172,6 +5172,7 @@ int RunApplication(HINSTANCE instance) {
     ApplyTitleBarTheme();
     ChangeWindowMessageFilterEx(g_window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     SetTimer(g_window, SUBSCRIPTION_TIMER, 60000, nullptr);
+    OnSubscriptionTimer();
     SetTimer(g_window, SPLASH_TIMER, 90, nullptr);
     ShowWindow(g_window, SW_SHOW);
     UpdateWindow(g_window);
