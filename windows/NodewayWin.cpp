@@ -861,7 +861,7 @@ bool ParseOlcrtc(const std::wstring& raw, Olcrtc& out, std::wstring& error) {
         }
     }
     out.transport = Lower(transport);
-    const wchar_t* providers[] = { L"mtslink",L"dion",L"salutejazz", L"vkcalls", L"jitsi", L"telemost", L"wbstream", L"none" };
+    const wchar_t* providers[] = { L"ktalk", L"mtslink", L"dion", L"salutejazz", L"vkcalls", L"jitsi", L"telemost", L"wbstream", L"none" };
     const wchar_t* transports[] = { L"datachannel", L"vp8channel", L"seichannel", L"videochannel" };
     const bool providerOk = std::find_if(std::begin(providers), std::end(providers),
         [&](const wchar_t* value) { return out.provider == value; }) != std::end(providers);
@@ -1504,7 +1504,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     config << L",\"inbounds\":[";
     if (!socksOnly) {
         config << L"{\"tag\":\"tun-in\",\"protocol\":\"tun\",\"settings\":{"
-            << L"\"name\":\"NodeTun\",\"desc\":\"NodeTun\",\"mtu\":1300,"
+            << L"\"name\":\"NodeTun\",\"desc\":\"NodeTun\",\"mtu\":1500,"
             << L"\"gateway\":[\"10.90.57.1/24\",\"fc00::1/64\"],"
             << L"\"dns\":[\"1.1.1.1\",\"8.8.8.8\"],"
             << L"\"autoSystemRoutingTable\":[\"0.0.0.0/0\",\"::/0\"],"
@@ -1512,7 +1512,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
             << L"\"autoSystemWfpBlockLeak\":[\"dns\",\"misconfigtun\"]}},";
     }
     config << L"{\"tag\":\"socks-in\",\"listen\":\"127.0.0.1\",\"port\":" << listenPort
-        << L",\"protocol\":\"socks\",\"settings\":{\"auth\":\"noauth\",\"udp\":false}}],"
+        << L",\"protocol\":\"socks\",\"settings\":{\"auth\":\"noauth\",\"udp\":true}}],"
         << L"\"outbounds\":[" << outbound
         << L",{\"tag\":\"direct\",\"protocol\":\"freedom\"}"
         << L",{\"tag\":\"dns-out\",\"protocol\":\"dns\"}],"
@@ -1556,7 +1556,7 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
         }
     }
     config << L"]},\"dns\":{\"servers\":[\"tcp://1.1.1.1\",\"tcp://8.8.8.8\"],"
-        << L"\"queryStrategy\":" << JsonQuote(vless ? L"UseSystem" : L"UseIPv4");
+        << L"\"queryStrategy\":" << JsonQuote(vless ? L"UseIP" : L"UseIPv4");
     if (vless) {
         config << L",\"hosts\":{\"one.one.one.one\":[\"1.1.1.1\"],"
             << L"\"dns.google\":[\"8.8.8.8\"]}";
@@ -4932,7 +4932,7 @@ void OnTimer() {
     g_connectedAt = UnixTimeMs();
     NotifyState(L"connected", g_connectionMode == L"socks5"
         ? L"SOCKS5-сервер запущен" : L"VPN-туннель запущен");
-    StartLatencyProbe();
+    
     SetTimer(g_window, LATENCY_TIMER, 60000, nullptr);
     ResetTrafficStats();
     SetTimer(g_window, TRAFFIC_TIMER, 1500, nullptr);
