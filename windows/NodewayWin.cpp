@@ -169,11 +169,14 @@ struct ConnectResult {
     std::wstring profileId;
     std::wstring error;
     bool isOlcrtc = false;
+    int apiPort = 0;
 };
 struct TrafficSample {
     ULONGLONG in = 0;
     ULONGLONG out = 0;
+    ULONGLONG sampledAt = 0;
     bool ok = false;
+    std::uint64_t generation = 0;
 };
 struct ManagedWorker {
     std::thread thread;
@@ -2326,6 +2329,7 @@ void HandleConnectResults() {
             NotifyError(result.error);
             continue;
         }
+        g_apiPort = result.apiPort;
         std::wstring error;
         if (result.isOlcrtc) {
             // Внешнее ядро с локальным SOCKS5 на 127.0.0.1:10808; хранится в g_olcrtcProcess.
@@ -2448,12 +2452,19 @@ void ResetTrafficStats() {
     g_trafficTotalIn = 0;
     g_trafficTotalOut = 0;
     g_trafficHaveBaseline = false;
+    {
+        std::lock_guard<std::mutex> lock(g_asyncMutex);
+        g_trafficSamples.clear();
+    }
+    ExecuteScript(L"window.onTrafficStats&&window.onTrafficStats({\"found\":false});");
 }
 
-// Суммирует значение статистики по всем исходящим маршрутам Xray.
+// Суммирует значения счётчиков только для outbound с тегом proxy.
 // Значение может быть как строкой ("value": "123"), так и числом ("value": 123).
-ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name) {
+ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name,
+    bool& found) {
     ULONGLONG total = 0;
+    found = false;
     std::size_t namePos = 0;
     while ((namePos = json.find(name, namePos)) != std::wstring::npos) {
         const std::size_t valuePos = json.find(L"value", namePos + name.size());
@@ -2492,6 +2503,7 @@ ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name) {
             hasDigits = true;
         }
         if (hasDigits) {
+            found = true;
             const ULONGLONG maxValue = ~static_cast<ULONGLONG>(0);
             total = total > maxValue - value ? maxValue : total + value;
         }
@@ -2504,29 +2516,33 @@ ULONGLONG ParseStatValue(const std::wstring& json, const std::wstring& name) {
 void RequestTrafficQuery() {
     if (g_apiPort <= 0 || g_shuttingDown.load()) return;
     if (g_trafficQueryInFlight.exchange(true)) return;
+    const int port = g_apiPort;
+    const std::uint64_t generation = g_connectGeneration.load();
     std::wstring error;
-    if (!StartManagedWorker([]() {
+    if (!StartManagedWorker([port, generation]() {
         TrafficSample sample;
-        const int port = g_apiPort;
-        if (port > 0) {
-            const std::wstring arguments =
-                L"api statsquery --server=127.0.0.1:" + std::to_wstring(port) +
-                L" -pattern \"outbound>>>\"";
-            DWORD exitCode = ERROR_PROCESS_ABORTED;
-            const std::wstring output = CaptureCommand(
-                g_root + L"\\xray\\xray.exe", arguments, &exitCode, 2000, false);
-            if (exitCode == 0) {
-                sample.out = ParseStatValue(output, L"traffic>>>uplink");
-                sample.in = ParseStatValue(output, L"traffic>>>downlink");
-                sample.ok = true;
-            }
+        sample.generation = generation;
+        const std::wstring arguments =
+            L"api statsquery --server=127.0.0.1:" + std::to_wstring(port) +
+            L" -pattern \"outbound>>>proxy>>>traffic>>>\"";
+        DWORD exitCode = ERROR_PROCESS_ABORTED;
+        const std::wstring output = CaptureCommand(
+            g_root + L"\\xray\\xray.exe", arguments, &exitCode, 2000, false);
+        sample.sampledAt = GetTickCount64();
+        if (exitCode == 0) {
+            bool hasUpload = false;
+            bool hasDownload = false;
+            sample.out = ParseStatValue(output, L"traffic>>>uplink", hasUpload);
+            sample.in = ParseStatValue(output, L"traffic>>>downlink", hasDownload);
+            sample.ok = hasUpload || hasDownload;
         }
         {
             std::lock_guard<std::mutex> lock(g_asyncMutex);
             g_trafficSamples.push_back(sample);
         }
         g_trafficQueryInFlight = false;
-        if (!g_shuttingDown.load() && g_window)
+        if (!g_shuttingDown.load() && g_window &&
+            g_connectGeneration.load() == generation)
             PostMessageW(g_window, WM_APP_TRAFFIC, 0, 0);
     }, error)) {
         g_trafficQueryInFlight = false;
@@ -2541,12 +2557,19 @@ void HandleTrafficResults() {
         samples.swap(g_trafficSamples);
     }
     if (samples.empty()) return;
-    const TrafficSample& sample = samples.back();
+    const std::uint64_t generation = g_connectGeneration.load();
+    auto latest = std::find_if(samples.rbegin(), samples.rend(),
+        [generation](const TrafficSample& sample) {
+            return sample.generation == generation;
+        });
+    if (latest == samples.rend()) return;
+    const TrafficSample& sample = *latest;
     if (!sample.ok) {
+        g_trafficHaveBaseline = false;
         ExecuteScript(L"window.onTrafficStats&&window.onTrafficStats({\"found\":false});");
         return;
     }
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = sample.sampledAt;
     ULONGLONG downBps = 0;
     ULONGLONG upBps = 0;
     if (g_trafficHaveBaseline && now > g_trafficPrevTick) {
@@ -2657,7 +2680,7 @@ void OnConnect(const std::wstring& profileId) {
         Olcrtc olcrtc;
         std::wstring prepareError;
         bool isOlcrtc = false;
-        ConnectResult result = { generation, profileId, L"", isOlcrtc };
+        ConnectResult result = { generation, profileId, L"", isOlcrtc, 0 };
         if (!ParseProfile(link, vless, olcrtc, isOlcrtc, prepareError)) {
             result.error = prepareError;
         } else if (mode == L"socks5" && !IsLocalPortAvailable(10809)) {
@@ -2666,8 +2689,14 @@ void OnConnect(const std::wstring& profileId) {
             result.error = L"Не удалось записать конфигурацию olcrtc";
         } else {
             const bool socksOnly = mode == L"socks5";
-            int apiPort = IsLocalPortAvailable(10085) ? 10085 : 0;
-            g_apiPort = apiPort;
+            int apiPort = 0;
+            for (int candidate = 10085; candidate <= 10100; ++candidate) {
+                if (IsLocalPortAvailable(candidate)) {
+                    apiPort = candidate;
+                    break;
+                }
+            }
+            result.apiPort = apiPort;
             if (!WriteUtf8File(g_configPath, BuildXrayConfig(
                 isOlcrtc ? nullptr : &vless, isOlcrtc ? 10808 : 0, socksOnly, 10809, &splitConfig, apiPort))) {
                 result.error = L"Не удалось записать конфигурацию Xray";
