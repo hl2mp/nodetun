@@ -23,12 +23,18 @@ assets and work offline.
 
 - VLESS and olcrtc links can be imported from the clipboard or edited manually.
 - HTTP(S) subscriptions support plain text or Base64 responses, `#name`,
-  `#refresh`, `#support-url`, and per-server `##name` directives. Refresh
-  replaces profiles belonging to that subscription while preserving matching
-  profile IDs and the current selection where possible.
+  `#refresh`, `#support-url`, and per-server `##name` directives. The name is
+  taken from the `profile-title` response header (plain or `base64:` encoded)
+  when present, otherwise from `#name`, otherwise from the subscription host.
+  `profile-update-interval` is accepted as a whole number of hours and overrides
+  `#refresh`. Refresh replaces profiles belonging to that subscription while
+  preserving matching profile IDs and the current selection where possible.
 - Subscriptions can also be added by a `nodeway://import#<url or base64url>` link
   (for example, from a bot button): NodeTun registers the `nodeway://` protocol
   handler on startup and forwards the link to the already running instance.
+- The HTTP `User-Agent` used for subscriptions, update checks and update
+  downloads can be changed in Settings → Device. The custom value is stored in
+  `profiles.db`; the same section can restore the built-in default.
 - Profile checks and active-tunnel latency probes use the local SOCKS5 proxy and
   `connectivitycheck.gstatic.com/generate_204`. A profile check temporarily
   disconnects an active tunnel and restores it after a completed (not cancelled)

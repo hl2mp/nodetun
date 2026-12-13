@@ -662,6 +662,13 @@
       font-size: 12px;
       color: var(--text-tertiary);
     }
+    .settings-item-stack {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .settings-item-stack .settings-text { padding-right: 0; }
+    .settings-input { width: 100%; }
 
     /* Fluent Toggle Switch */
     .win-switch {
@@ -1606,6 +1613,17 @@
             </div>
             <div class="win-switch" id="hwidSwitch"></div>
           </div>
+          <div class="settings-item settings-item-stack">
+            <div class="settings-text">
+              <label class="settings-label" for="userAgentInput">User-Agent</label>
+              <span class="settings-desc">HTTP-заголовок для запросов подписок и обновлений</span>
+            </div>
+            <input type="text" id="userAgentInput" class="fluent-input settings-input" autocomplete="off" spellcheck="false" maxlength="512" placeholder="NodeTun/1.0 (Windows)">
+          </div>
+          <div class="settings-actions">
+            <button class="win-btn primary" id="userAgentSave">Сохранить</button>
+            <button class="win-btn" id="userAgentReset">Восстановить по умолчанию</button>
+          </div>
         </div>
 
         <div class="fluent-section-title">Подключение</div>
@@ -2513,7 +2531,7 @@
 
   const IDS = ['powerBtn', 'powerBtnRing', 'uptime', 'connectionCaption', 'latency', 'traffic', 'trafficDown', 'trafficUp', 'trafficTotal', 'statusText', 'statusHint', 'statusChip', 'subscriptions', 'localGroup',
     'subAdmin', 'contentArea', 'logBody', 'logCard', 'selectedPingBtn', 'journalRow', 'journalSwitch', 'journalDisabledState', 'scrim',
-    'hwidRow', 'hwidSwitch', 'hwidValue',
+    'hwidRow', 'hwidSwitch', 'hwidValue', 'userAgentInput', 'userAgentSave', 'userAgentReset',
     'sheet', 'themeSheet', 'themeRow', 'themeValue', 'connectionModeRow', 'connectionModeValue', 'connectionModeAddress',
     'connectionModeAddressLabel', 'connectionModeAddressValue', 'connectionModeAvailability', 'connectionModeSheet',
     'modal', 'modalTitle', 'modalBody', 'modalConnect', 'editModal', 'appPicker',
@@ -2578,6 +2596,7 @@
   let journal = [];
   let journalEnabled = false;
   let hwidEnabled = false;
+  let defaultUserAgent = 'NodeTun/1.0 (Windows)';
   let renderedUpTo = 0;
   let renderFull = true;
 
@@ -2628,6 +2647,33 @@
 
   function applyHwidValue(value) {
     if (el.hwidValue) el.hwidValue.textContent = value || '';
+  }
+
+  function applyUserAgent(value, fallback) {
+    if (fallback) defaultUserAgent = fallback;
+    if (el.userAgentInput) el.userAgentInput.value = value || defaultUserAgent;
+  }
+
+  function saveUserAgent(value) {
+    const reply = parse(call('setUserAgent', value));
+    if (!reply) return;
+    if (reply.ok === false) {
+      toast(reply.message || reply.error || 'Не удалось сохранить User-Agent', { error: true });
+      return;
+    }
+    applyUserAgent(reply.userAgent);
+    toast(reply.message || 'User-Agent сохранён', { success: true });
+  }
+
+  function resetUserAgent() {
+    const reply = parse(call('resetUserAgent'));
+    if (!reply) return;
+    if (reply.ok === false) {
+      toast(reply.message || reply.error || 'Не удалось восстановить User-Agent', { error: true });
+      return;
+    }
+    applyUserAgent(reply.userAgent || defaultUserAgent);
+    toast(reply.message || 'User-Agent восстановлен по умолчанию', { success: true });
   }
 
   /* ================= Главная: питание, аптайм, пинг ================= */
@@ -4111,6 +4157,12 @@ renderingEditName = false;
     applyHwidEnabled(reply.enabled);
   };
 
+  if (el.userAgentSave) el.userAgentSave.onclick = () => saveUserAgent(el.userAgentInput.value);
+  if (el.userAgentReset) el.userAgentReset.onclick = resetUserAgent;
+  if (el.userAgentInput) el.userAgentInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); saveUserAgent(el.userAgentInput.value); }
+  });
+
   $('checkUpdateBtn').onclick = () => call('checkUpdate');
   $('importProfiles').onclick = importClipboard;
 
@@ -4325,6 +4377,7 @@ renderingEditName = false;
 
   /* ================= Старт ================= */
 
+  applyUserAgent(defaultUserAgent);
   if (native) {
     const initial = parse(call('getInitialState'));
     if (initial) {
@@ -4337,6 +4390,7 @@ renderingEditName = false;
       applyJournalEnabled(!!initial.journalEnabled);
        applyHwidEnabled(!!initial.hwidEnabled);
        applyHwidValue(initial.hwid);
+       applyUserAgent(initial.userAgent, initial.defaultUserAgent);
       el.coreVersion.textContent = initial.coreVersion || '—';
       el.olcrtcVersion.textContent = initial.olcrtcVersion || '—';
       if (initial.appVersion) { el.appVersion.textContent = initial.appVersion; el.footerAppVersion.textContent = initial.appVersion; }

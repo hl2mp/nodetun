@@ -134,6 +134,12 @@ struct ParsedSubscription {
     int refreshMinutes = 0;
 };
 
+struct DownloadedSubscription {
+    std::wstring body;
+    std::wstring title;
+    int refreshMinutes = 0;
+};
+
 struct SubscriptionLoadResult {
     std::wstring id;
     bool isNew = false;
@@ -238,6 +244,10 @@ std::atomic<bool> g_shuttingDown(false);
 std::atomic<bool> g_journalEnabled(false);
 std::atomic<bool> g_hwidEnabled(false);
 std::wstring g_hwid;
+// User-Agent для HTTP-запросов приложения: подписки, проверка и загрузка обновлений.
+const wchar_t kDefaultUserAgent[] = L"NodeTun/1.0 (Windows)";
+std::mutex g_userAgentMutex;
+std::wstring g_userAgent = kDefaultUserAgent;
 // --- Обновление приложения ---
 std::atomic<bool> g_updateDownloading(false);
 std::atomic<bool> g_updateCancelRequested(false);
@@ -253,7 +263,7 @@ HINTERNET g_updateSession = nullptr;
 HINTERNET g_updateConnection = nullptr;
 HINTERNET g_updateRequest = nullptr;
 std::mutex g_updateHttpMutex;
-const std::wstring APP_VERSION = L"1.0.10";
+const std::wstring APP_VERSION = L"1.0.11";
 std::mutex g_logMutex;
 std::vector<std::wstring> g_pendingLogs;
 std::uint64_t g_connectedAt = 0;
@@ -312,6 +322,23 @@ std::wstring JsonQuote(const std::wstring& value) {
     }
     out << L'"';
     return out.str();
+}
+
+std::wstring CurrentUserAgent() {
+    std::lock_guard<std::mutex> lock(g_userAgentMutex);
+    return g_userAgent.empty() ? std::wstring(kDefaultUserAgent) : g_userAgent;
+}
+
+void AssignUserAgent(const std::wstring& value) {
+    std::lock_guard<std::mutex> lock(g_userAgentMutex);
+    g_userAgent = value;
+}
+
+bool IsValidUserAgent(const std::wstring& value) {
+    if (value.size() > 512) return false;
+    return std::all_of(value.begin(), value.end(), [](wchar_t ch) {
+        return ch >= 0x20 && ch != 0x7f;
+    });
 }
 
 std::string WideToUtf8(const std::wstring& value) {
@@ -1045,7 +1072,9 @@ std::wstring InitialStateJson() {
         << L",\"appVersion\":" << JsonQuote(APP_VERSION) << L",\"journalEnabled\":"
         << (g_journalEnabled.load() ? L"true" : L"false")
         << L",\"hwidEnabled\":" << (g_hwidEnabled.load() ? L"true" : L"false")
-        << L",\"hwid\":" << JsonQuote(g_hwid) << L'}';
+        << L",\"hwid\":" << JsonQuote(g_hwid)
+        << L",\"userAgent\":" << JsonQuote(CurrentUserAgent())
+        << L",\"defaultUserAgent\":" << JsonQuote(kDefaultUserAgent) << L'}';
     return json.str();
 }
 
@@ -1173,6 +1202,12 @@ void LoadStore() {
             std::wstring value;
             std::getline(row, value);
             g_hwidEnabled = value == L"1";
+        } else if (kind == L"UA") {
+            std::wstring value;
+            std::getline(row, value);
+            const std::wstring userAgent = Trim(Base64Decode(value));
+            if (userAgent.empty()) g_userAgent = kDefaultUserAgent;
+            else if (IsValidUserAgent(userAgent)) g_userAgent = userAgent;
         } else if (kind == L"M") {
             std::wstring value;
             std::getline(row, value);
@@ -1230,6 +1265,7 @@ bool SaveStore() {
     file << L"T\t" << Base64Encode(g_theme) << L"\n";
     file << L"J\t" << (g_journalEnabled.load() ? L"1" : L"0") << L"\n";
     file << L"H\t" << (g_hwidEnabled.load() ? L"1" : L"0") << L"\n";
+    file << L"UA\t" << Base64Encode(CurrentUserAgent()) << L"\n";
     file << L"M\t" << Base64Encode(g_connectionMode) << L"\n";
     file << L"X\t" << Base64Encode(g_splitMode) << L"\n";
     for (const auto& app : g_splitApps) file << L"A\t" << Base64Encode(app) << L"\n";
@@ -2924,7 +2960,44 @@ ParsedSubscription ParseSubscriptionText(const std::wstring& raw) {
     return parsed;
 }
 
-std::wstring DownloadSubscription(const std::wstring& url) {
+std::wstring QueryResponseHeader(HINTERNET request, LPCWSTR name) {
+    DWORD size = 0;
+    if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, name,
+        WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || size < sizeof(wchar_t))
+        return L"";
+    std::wstring value(size / sizeof(wchar_t), L'\0');
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, name,
+        value.data(), &size, WINHTTP_NO_HEADER_INDEX))
+        return L"";
+    value.resize(size / sizeof(wchar_t));
+    while (!value.empty() && value.back() == L'\0') value.pop_back();
+    return Trim(value);
+}
+
+std::wstring DecodeProfileTitle(const std::wstring& header) {
+    const std::wstring value = Trim(header);
+    if (value.size() >= 7 && Lower(value.substr(0, 7)) == L"base64:")
+        return Trim(Base64DecodeWide(value.substr(7)));
+    return value;
+}
+
+int ParseProfileUpdateInterval(const std::wstring& header) {
+    std::wstring value = Trim(header);
+    if (value.size() >= 2 &&
+        ((value.front() == L'"' && value.back() == L'"') ||
+            (value.front() == L'\'' && value.back() == L'\'')))
+        value = Trim(value.substr(1, value.size() - 2));
+    if (value.empty()) return 0;
+    for (wchar_t ch : value)
+        if (ch < L'0' || ch > L'9') return 0;
+    const long long hours = _wtoi64(value.c_str());
+    if (hours <= 0) return 0;
+    if (hours > 525600 / 60) return 525600;
+    return static_cast<int>(hours * 60);
+}
+
+DownloadedSubscription DownloadSubscription(const std::wstring& url) {
     URL_COMPONENTS components = {};
     components.dwStructSize = sizeof(components);
     components.dwSchemeLength = static_cast<DWORD>(-1);
@@ -2949,7 +3022,8 @@ std::wstring DownloadSubscription(const std::wstring& url) {
     }
     if (path.empty()) path = L"/";
 
-    InternetHandle session{ WinHttpOpen(L"NodeTun/1.0 (Windows)",
+    const std::wstring userAgent = CurrentUserAgent();
+    InternetHandle session{ WinHttpOpen(userAgent.c_str(),
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS, 0) };
     if (!session.value) throw std::runtime_error("Не удалось открыть HTTP-сессию");
@@ -3003,8 +3077,12 @@ std::wstring DownloadSubscription(const std::wstring& url) {
         body.append(buffer.data(), received);
     } while (available > 0);
     if (body.empty()) throw std::runtime_error("Сервер подписки вернул пустой ответ");
-    std::wstring result = Utf8ToWide(body);
-    if (result.empty()) throw std::runtime_error("Ответ подписки не является UTF-8");
+    DownloadedSubscription result;
+    result.body = Utf8ToWide(body);
+    if (result.body.empty()) throw std::runtime_error("Ответ подписки не является UTF-8");
+    result.title = DecodeProfileTitle(QueryResponseHeader(request.value, L"profile-title"));
+    result.refreshMinutes = ParseProfileUpdateInterval(
+        QueryResponseHeader(request.value, L"profile-update-interval"));
     return result;
 }
 
@@ -3101,7 +3179,8 @@ std::wstring DownloadText(const std::wstring& url, const std::wstring& accept) {
     }
     if (path.empty()) path = L"/";
 
-    InternetHandle session{ WinHttpOpen(L"NodeTun/1.0 (Windows)",
+    const std::wstring userAgent = CurrentUserAgent();
+    InternetHandle session{ WinHttpOpen(userAgent.c_str(),
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS, 0) };
     if (!session.value) throw std::runtime_error("Не удалось открыть HTTP-сессию");
@@ -3118,7 +3197,7 @@ std::wstring DownloadText(const std::wstring& url, const std::wstring& accept) {
         &decompression, sizeof(decompression));
     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-    std::wstring requestHeaders = L"Accept: " + accept + L"\r\nUser-Agent: NodeTun/1.0\r\n";
+    std::wstring requestHeaders = L"Accept: " + accept + L"\r\n";
     if (g_hwidEnabled.load() && !g_hwid.empty())
         requestHeaders += L"X-HWID: " + g_hwid + L"\r\n";
     if (!WinHttpAddRequestHeaders(request.value, requestHeaders.c_str(),
@@ -3283,7 +3362,8 @@ void PerformUpdateDownload() {
         }
         if (path.empty()) path = L"/";
 
-        InternetHandle session{ WinHttpOpen(L"NodeTun/1.0 (Windows)",
+        const std::wstring userAgent = CurrentUserAgent();
+        InternetHandle session{ WinHttpOpen(userAgent.c_str(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS, 0) };
         if (session.value && WinHttpSetTimeouts(session.value, 15000, 15000, 15000, 30000)) {
@@ -3303,7 +3383,7 @@ void PerformUpdateDownload() {
                     WinHttpSetOption(request.value, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
                     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
                     WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-                    std::wstring headers = L"Accept: */*\r\nUser-Agent: NodeTun/1.0\r\n";
+                    std::wstring headers = L"Accept: */*\r\n";
                     if (WinHttpAddRequestHeaders(request.value, headers.c_str(), static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD) &&
                         WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
                         WinHttpReceiveResponse(request.value, nullptr)) {
@@ -3520,7 +3600,11 @@ bool StartSubscriptionLoad(const std::wstring& id, bool isNew, std::wstring& err
         result.id = id;
         result.isNew = isNew;
         try {
-            result.parsed = ParseSubscriptionText(DownloadSubscription(url));
+            const DownloadedSubscription download = DownloadSubscription(url);
+            result.parsed = ParseSubscriptionText(download.body);
+            if (!download.title.empty()) result.parsed.title = download.title;
+            if (download.refreshMinutes > 0)
+                result.parsed.refreshMinutes = download.refreshMinutes;
             result.ok = true;
         } catch (const std::exception& exception) {
             result.error = L"Не удалось загрузить подписку: " + Utf8ToWide(exception.what());
@@ -4298,7 +4382,9 @@ public:
             { L"removeSubscription", 24 }, { L"checkUpdate", 25 }, { L"startUpdate", 26 },
             { L"cancelUpdate", 27 }, { L"installUpdate", 28 },
             { L"setConnectionMode", 29 }, { L"browseExecutable", 30 },
-            { L"setHwidEnabled", 31 }, { L"hwidEnabled", 32 }, { L"getHwid", 33 }, { L"getAppIcon", 34 }
+            { L"setHwidEnabled", 31 }, { L"hwidEnabled", 32 }, { L"getHwid", 33 }, { L"getAppIcon", 34 },
+            { L"setUserAgent", 35 }, { L"getUserAgent", 36 },
+            { L"getDefaultUserAgent", 37 }, { L"resetUserAgent", 38 }
         };
         for (UINT i = 0; i < count; ++i) {
             ids[i] = DISPID_UNKNOWN;
@@ -4481,6 +4567,44 @@ public:
         case 34: {
             const std::wstring exePath = GetArgumentString(params, 0);
             SetReturnString(result, ExtractIconDataUrl(exePath));
+            break;
+        }
+        case 35: {
+            std::wstring userAgent = Trim(GetArgumentString(params, 0));
+            if (userAgent.empty()) userAgent = kDefaultUserAgent;
+            if (!IsValidUserAgent(userAgent)) {
+                SetReturnString(result, ResultJson(false, L"Некорректный User-Agent"));
+                break;
+            }
+            const std::wstring previous = CurrentUserAgent();
+            AssignUserAgent(userAgent);
+            if (!SaveStore()) {
+                AssignUserAgent(previous);
+                SetReturnString(result, ResultJson(false, L"Не удалось сохранить User-Agent"));
+                break;
+            }
+            SetReturnString(result, L"{\"ok\":true,\"message\":" +
+                JsonQuote(L"User-Agent сохранён") + L",\"userAgent\":" +
+                JsonQuote(userAgent) + L'}');
+            break;
+        }
+        case 36:
+            SetReturnString(result, CurrentUserAgent());
+            break;
+        case 37:
+            SetReturnString(result, kDefaultUserAgent);
+            break;
+        case 38: {
+            const std::wstring previous = CurrentUserAgent();
+            AssignUserAgent(kDefaultUserAgent);
+            if (!SaveStore()) {
+                AssignUserAgent(previous);
+                SetReturnString(result, ResultJson(false, L"Не удалось сохранить User-Agent"));
+                break;
+            }
+            SetReturnString(result, L"{\"ok\":true,\"message\":" +
+                JsonQuote(L"User-Agent восстановлен по умолчанию") + L",\"userAgent\":" +
+                JsonQuote(kDefaultUserAgent) + L'}');
             break;
         }
         case 17:

@@ -274,6 +274,8 @@
     journalEnabled: true,
     hwidEnabled: false,
     hwid: 'DEV-MOCK-HWID-123456',
+    defaultUserAgent: 'NodeTun/1.0 (Windows)',
+    userAgent: 'NodeTun/1.0 (Windows)',
 
     /**
      * Состояние обновления в демо: имитирует наличие новой версии.
@@ -698,7 +700,9 @@ window.NodewayVpn = {
         appVersion: '1.0',
         journalEnabled: state.journalEnabled,
         hwidEnabled: state.hwidEnabled,
-        hwid: state.hwid
+        hwid: state.hwid,
+        userAgent: state.userAgent,
+        defaultUserAgent: state.defaultUserAgent
       });
     },
 
@@ -717,6 +721,33 @@ window.NodewayVpn = {
       state.hwidEnabled = !!enabled;
       if (window.onHwidEnabled) window.onHwidEnabled(state.hwidEnabled);
       return JSON.stringify({ enabled: state.hwidEnabled });
+    },
+
+    setUserAgent: function (value) {
+      var userAgent = String(value == null ? '' : value).trim();
+      if (!userAgent) userAgent = state.defaultUserAgent;
+      if (userAgent.length > 512 || /[\u0000-\u001f\u007f]/.test(userAgent)) {
+        return JSON.stringify({ ok: false, message: 'Некорректный User-Agent' });
+      }
+      state.userAgent = userAgent;
+      return JSON.stringify({ ok: true, message: 'User-Agent сохранён', userAgent: state.userAgent });
+    },
+
+    getUserAgent: function () {
+      return state.userAgent;
+    },
+
+    getDefaultUserAgent: function () {
+      return state.defaultUserAgent;
+    },
+
+    resetUserAgent: function () {
+      state.userAgent = state.defaultUserAgent;
+      return JSON.stringify({
+        ok: true,
+        message: 'User-Agent восстановлен по умолчанию',
+        userAgent: state.userAgent
+      });
     },
 
     /* ---------- тема оформления ---------- */
