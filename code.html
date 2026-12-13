@@ -466,15 +466,21 @@
       overflow: visible;
       text-overflow: clip;
     }
-    .selected-ping-actions {
+    .latency-row {
       display: flex;
-      flex-direction: column;
-      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      margin-top: 4px;
     }
-    .selected-ping-actions .win-btn {
-      width: 100%;
-      min-height: 40px;
-      justify-content: center;
+    .latency-row .latency-win {
+      flex: 1 1 auto;
+      min-width: 130px;
+      margin-top: 0;
+    }
+    .latency-ping-btn {
+      flex: 0 0 auto;
+      margin-left: auto;
     }
 
     /* Profiles & Groups List */
@@ -535,6 +541,11 @@
       background: var(--accent-subtle);
       box-shadow: inset 3px 0 0 var(--accent);
     }
+    .profile-item.live {
+      background: var(--status-success-bg);
+      box-shadow: inset 3px 0 0 var(--status-success);
+    }
+    .profile-item.live:hover { background: color-mix(in srgb, var(--status-success-bg) 82%, var(--surface-card-hover)); }
     .profile-info {
       flex: 1;
       min-width: 0;
@@ -592,7 +603,7 @@
     }
     .profile-meta {
       font-size: 12px;
-      color: var(--text-tertiary);
+      color: var(--text-secondary);
       margin-top: 2px;
       white-space: nowrap;
       overflow: hidden;
@@ -619,6 +630,10 @@
       white-space: nowrap;
     }
     .profile-ping-result.active { background: transparent; }
+    .profile-ping-result.fast { color: var(--status-success); background: var(--status-success-bg); }
+    .profile-ping-result.medium { color: var(--status-warning); background: var(--status-warning-bg); }
+    .profile-ping-result.slow { color: var(--status-error); background: var(--status-error-bg); }
+    .profile-ping-result.empty { color: var(--text-tertiary); background: transparent; }
     /* =========================================================
        Settings Page (Fluent Settings List Layout)
        ========================================================= */
@@ -1270,12 +1285,6 @@
       line-height: 1.4;
     }
     .connection-card .status-hint-profile { justify-content: center; min-width: 0; }
-    .selected-ping-actions .win-btn {
-      min-height: 42px;
-      border-radius: 7px;
-      box-shadow: 0 2px 5px rgba(0,103,192,.12);
-      font-weight: 600;
-    }
     @media (max-width: 860px) {
       .connection-card { max-width: 460px; width: 100%; margin: 0 auto; }
     }
@@ -1332,6 +1341,13 @@
     }
     .connection-card .status-badge.connected { border-color: color-mix(in srgb, var(--status-success) 18%, transparent); }
     .connection-card .status-badge.error { border-color: color-mix(in srgb, var(--status-error) 20%, transparent); }
+    .connection-card .status-badge { max-width: 62%; min-width: 0; }
+    .connection-card .status-badge #statusText {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .session-label { font-size: 9px; letter-spacing: .11em; }
     .connection-card .uptime-win { font-size: 17px; letter-spacing: .015em; }
     .connection-card .power-btn-ring {
@@ -1425,40 +1441,55 @@
       margin-top: 10px;
       padding: 10px 2px 0;
       border-top: 1px solid var(--border-subtle);
-      font-size: 11px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.35;
     }
-    .selected-ping-actions {
+    .latency-row {
       width: 100%;
-      margin-top: 11px;
-      padding-top: 11px;
+      margin-top: 10px;
+      padding-top: 10px;
       border-top: 1px solid var(--border-subtle);
     }
-    .selected-ping-actions .win-btn {
-      min-height: 38px;
-      gap: 8px;
-      border: 1px solid var(--border-default);
-      border-radius: 7px;
+    .latency-row .latency-win {
+      flex: 1 1 auto;
+      width: auto;
+      min-width: 0;
+      min-height: 0;
+      margin-top: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      justify-content: flex-start;
+      text-align: left;
+      font-size: 11px;
+    }
+    .win-btn.latency-ping-btn {
+      min-height: 28px;
+      padding: 2px 8px;
+      gap: 5px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
       background: var(--surface-card-secondary);
       color: var(--text-secondary);
       box-shadow: none;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
       transition: background .16s ease, border-color .16s ease, color .16s ease;
     }
-    .selected-ping-actions .win-btn:hover:not(:disabled) {
+    .win-btn.latency-ping-btn:hover:not(:disabled) {
       background: var(--accent-subtle);
       border-color: var(--accent-border);
       color: var(--accent);
     }
-    .selected-ping-actions .win-btn:disabled { opacity: .55; cursor: not-allowed; }
-    .selected-ping-actions .win-btn svg { width: 16px; height: 16px; flex: none; }
+    .win-btn.latency-ping-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .win-btn.latency-ping-btn svg { width: 13px; height: 13px; flex: none; }
     :root[data-theme='dark'] .connection-card .power-btn-win.connected {
       background: linear-gradient(145deg, #36a943, #167c24 76%);
     }
     @media (max-width: 860px) {
       .dashboard-side { width: 100%; }
       .connection-card { max-width: 460px; }
-      .selected-ping-actions { max-width: none; }
     }
     @media (max-width: 420px) {
       .connection-card { padding: 15px 14px 13px; }
@@ -1548,7 +1579,7 @@
                 <span class="status-badge" id="statusChip" role="status" aria-live="polite"><span id="statusText">Отключено</span></span>
                 <div class="session-time">
                   <span class="session-label">ВРЕМЯ СЕАНСА</span>
-                  <div class="uptime-win" id="uptime" aria-label="Время сеанса">00:00:00</div>
+                  <div class="uptime-win" id="uptime" aria-label="Время сеанса">—</div>
                 </div>
               </div>
 
@@ -1563,23 +1594,21 @@
               <div class="traffic-win" id="traffic" aria-label="Статистика трафика">
                 <div class="traffic-metric">
                   <span class="traffic-metric-label"><span class="traffic-arrow down">↓</span> Загрузка</span>
-                  <strong id="trafficDown">— Б/с</strong>
+                  <strong id="trafficDown">—</strong>
                 </div>
                 <div class="traffic-metric">
                   <span class="traffic-metric-label"><span class="traffic-arrow up">↑</span> Отдача</span>
-                  <strong id="trafficUp">— Б/с</strong>
+                  <strong id="trafficUp">—</strong>
                 </div>
                 <div class="traffic-total" id="trafficTotal">Статистика появится после подключения</div>
               </div>
-              <div class="latency-win" id="latency">Отклик через туннель: —</div>
-              <div class="status-hint-win" id="statusHint">Выберите профиль для подключения</div>
-
-              <div class="selected-ping-actions">
-                <button class="win-btn primary" id="selectedPingBtn" type="button" disabled>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg>
-                  <span>Проверка пинга</span>
+              <div class="latency-row">
+                <div class="latency-win" id="latency">Отклик: —</div>
+                <button class="win-btn subtle sm latency-ping-btn" id="selectedPingBtn" type="button" disabled aria-label="Проверить пинг выбранного профиля">
+                  <span>Пинг профиля</span>
                 </button>
               </div>
+              <div class="status-hint-win" id="statusHint">Выберите профиль для подключения</div>
             </div>
 
           </div>
@@ -2686,21 +2715,30 @@
   }
 
   function renderUptime() {
-    const running = !ping.running && state === 'connected' && model.connectedAt > 0;
-    el.uptime.textContent = running ? formatUptime(Date.now() - model.connectedAt) : '00:00:00';
+    const active = (state === 'connected' || state === 'disconnecting') && model.connectedAt > 0;
+    el.uptime.textContent = active ? formatUptime(Date.now() - model.connectedAt) : '—';
   }
 
   function renderLatency() {
     if (ping.running) { el.latency.textContent = 'Проверяем отклик…'; return; }
     if (state === 'connected') {
       el.latency.textContent = latencyMs > 0
-        ? 'Отклик через туннель: ' + latencyMs + ' мс'
-        : 'Отклик через туннель: измеряется…';
+        ? 'Отклик: ' + latencyMs + ' мс'
+        : 'Отклик: измеряется…';
     } else if (state === 'connecting' || state === 'disconnecting') {
       el.latency.textContent = 'Отклик: ожидаем соединение…';
     } else {
-      el.latency.textContent = 'Отклик через туннель: —';
+      el.latency.textContent = 'Отклик: —';
     }
+  }
+
+  function pingStatusText() {
+    if (pingSource === 'group') {
+      if (!ping.total) return 'Проверка всех…';
+      return 'Проверка всех: ' + Math.min(ping.index + 1, ping.total) + ' из ' + ping.total;
+    }
+    const profile = ping.profileId ? profileById(ping.profileId) : selectedProfile();
+    return profile ? 'Пинг: ' + profile.name : 'Проверка профиля…';
   }
 
   function renderPower() {
@@ -2715,9 +2753,11 @@
     el.connectionCaption.textContent = checking ? 'Проверка соединения' : busy ? (state === 'connecting' ? 'Устанавливаем соединение…' : 'Отключаем соединение…') : on ? 'Защищённое соединение активно' : state === 'error' ? 'Не удалось установить соединение' : 'Нажмите, чтобы подключиться';
 
     el.statusChip.className = 'status-badge' + (checking || busy ? ' busy' : on ? ' connected' : state === 'error' ? ' error' : '');
-    el.statusText.textContent = checking
-      ? (pingStopping ? 'Остановка…' : 'Проверка: ' + (ping.index + 1) + ' из ' + ping.total)
+    const statusLabel = checking
+      ? (pingStopping ? 'Остановка…' : pingStatusText())
       : STATE_TEXT[state] || STATE_TEXT.disconnected;
+    el.statusText.textContent = statusLabel;
+    el.statusChip.title = checking ? statusLabel : '';
 
     clear(el.statusHint);
     if (checking) {
@@ -2760,8 +2800,8 @@
       btn.disabled = (ping.running && (!isOwner || pingStopping)) || !(btn._pingIds || []).length;
       if (btn._stop !== stop) {
         btn._stop = stop;
-        btn.innerHTML = stop ? ICON_STOP + '<span>Стоп</span>' : ICON_PING + '<span>Пинг</span>';
-        btn.setAttribute('aria-label', stop ? 'Остановить проверку' : btn._idleLabel);
+        btn.innerHTML = stop ? ICON_STOP + '<span>Стоп</span>' : ICON_PING + '<span>Пинг всех</span>';
+        btn.setAttribute('aria-label', stop ? 'Остановить проверку всех профилей' : btn._idleLabel);
       }
     });
   }
@@ -2782,9 +2822,31 @@
     el.selectedPingBtn.disabled = !profile || groupPing || connectionBusy ||
       (ping.running && !profilePing) || (latencyProbeRunning && !tunnelPing) ||
       tunnelPing || (profilePing && pingStopping);
-    el.selectedPingBtn.textContent = groupPing ? 'Проверка группы…' : profilePing
-      ? (pingStopping ? 'Остановка…' : 'Остановить проверку')
-      : tunnelPing ? 'Проверка через туннель…' : 'Проверка пинга';
+
+    let label, ariaLabel;
+    if (groupPing) {
+      label = 'Проверка всех…';
+      ariaLabel = 'Идёт проверка всех профилей';
+    } else if (profilePing) {
+      label = pingStopping ? 'Остановка…' : 'Остановить';
+      ariaLabel = pingStopping ? 'Идёт остановка проверки' : 'Остановить проверку';
+    } else if (tunnelPing) {
+      label = 'Проверка туннеля…';
+      ariaLabel = 'Идёт проверка отклика через туннель';
+    } else if (state === 'connected') {
+      label = 'Пинг через туннель';
+      ariaLabel = 'Проверить отклик через туннель';
+    } else {
+      label = 'Пинг профиля';
+      ariaLabel = 'Проверить пинг выбранного профиля';
+    }
+
+    const markup = (profilePing ? ICON_STOP : ICON_PING) + '<span>' + label + '</span>';
+    if (el.selectedPingBtn._markup !== markup) {
+      el.selectedPingBtn._markup = markup;
+      el.selectedPingBtn.innerHTML = markup;
+      el.selectedPingBtn.setAttribute('aria-label', ariaLabel);
+    }
   }
 
   function checkSelectedProfile() {
@@ -2861,8 +2923,9 @@
       const measured = ping.results[id];
       const current = ping.running && ping.profileId === id;
       const known = typeof measured === 'number' && !Number.isNaN(measured);
-      result.className = 'profile-ping-result' + (current ? ' active' : '');
-      result.hidden = !current && !known;
+      const tone = !known ? ' empty' : measured < 0 ? ' slow' : measured < 150 ? ' fast' : measured < 250 ? ' medium' : ' slow';
+      result.className = 'profile-ping-result' + (current ? ' active' : tone);
+      result.hidden = false;
       if (current) {
         if (!result.querySelector('.profile-ping-spinner')) {
           result.textContent = '';
@@ -2870,8 +2933,10 @@
         }
         result.title = 'Проверка профиля';
       } else {
-        result.textContent = known ? measured < 0 ? 'Ошибка' : measured + ' мс' : '';
-        result.title = known ? measured < 0 ? 'Не удалось проверить профиль' : 'Задержка: ' + measured + ' мс' : '';
+        result.textContent = known ? (measured < 0 ? 'Ошибка' : measured + ' мс') : '—';
+        result.title = known
+          ? (measured < 0 ? 'Не удалось проверить профиль' : 'Задержка: ' + measured + ' мс')
+          : 'Пинг не проверялся';
       }
     });
   }
@@ -2887,12 +2952,12 @@
     const title = h('div', 'group-win-title');
     title.appendChild(glyphNode(o.icon || 'server', 'group-win-icon'));
     title.appendChild(h('span', null, o.title));
-    title.appendChild(h('span', 'group-win-count', o.count ? String(o.count) : ''));
+    title.appendChild(h('span', 'group-win-count', o.count == null ? '' : String(o.count)));
     head.appendChild(title);
 
     const actions = h('div', 'group-win-actions');
     if (o.loading) actions.appendChild(h('span', 'spinner'));
-    if (o.pingable) {
+    if (o.pingable && o.rows.length) {
       const ids = o.rows.map(p => p.id);
       const btn = h('button', 'win-btn subtle sm ping-btn');
       btn.type = 'button';
@@ -2901,7 +2966,7 @@
       btn._idleLabel = 'Проверить профили группы «' + o.title + '»';
       btn.setAttribute('aria-label', btn._idleLabel);
       btn.disabled = !ids.length;
-      btn.innerHTML = ICON_PING + '<span>Пинг</span>';
+      btn.innerHTML = ICON_PING + '<span>Пинг всех</span>';
       btn.onclick = e => { e.stopPropagation(); if (ping.running) stopPing(); else startPing(ids, 'group'); };
       actions.appendChild(btn);
     }
@@ -4293,8 +4358,8 @@ renderingEditName = false;
   window.onTrafficStats = data => {
     const d = parse(data);
     if (!d || !d.found) {
-      el.trafficDown.textContent = '— Б/с';
-      el.trafficUp.textContent = '— Б/с';
+      el.trafficDown.textContent = '—';
+      el.trafficUp.textContent = '—';
       el.trafficTotal.textContent = 'Статистика появится после подключения';
       return;
     }
