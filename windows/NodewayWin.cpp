@@ -1577,9 +1577,10 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     }
     config
         << L"{\"type\":\"field\",\"outboundTag\":\"direct\",\"ip\":["
-        << L"\"10.90.57.0/24\",\"172.16.0.0/12\",\"192.168.0.0/16\","
-        << L"\"127.0.0.0/8\",\"169.254.0.0/16\",\"224.0.0.0/4\","
-        << L"\"::1/128\",\"fc00::/7\",\"fe80::/10\"]}";
+        << L"\"0.0.0.0/8\",\"10.0.0.0/8\",\"100.64.0.0/10\",\"127.0.0.0/8\","
+        << L"\"169.254.0.0/16\",\"172.16.0.0/12\",\"192.168.0.0/16\","
+        << L"\"198.18.0.0/15\",\"224.0.0.0/4\",\"240.0.0.0/4\","
+        << L"\"::/128\",\"::1/128\",\"fc00::/7\",\"fe80::/10\",\"ff00::/8\"]}";
     if (!socksOnly) {
         config << L",{\"type\":\"field\",\"inboundTag\":[\"tun-in\"],"
             << L"\"outboundTag\":\"dns-out\",\"port\":\"53\","
@@ -1602,6 +1603,40 @@ const std::wstring protocol = vless->protocol.empty() ? L"vless" : vless->protoc
     }
     config << L"}}";
     return config.str();
+}
+
+// xray run -test печатает первой строкой баннер версии, а причину отказа —
+// ниже, поэтому берём из вывода строку с ошибкой, а не первую.
+std::wstring MeaningfulXrayError(const std::wstring& output) {
+    std::wistringstream lines(output);
+    std::wstring line;
+    std::wstring last;
+    while (std::getline(lines, line)) {
+        line = Trim(line);
+        if (line.empty()) continue;
+        last = line;
+        if (line.find(L"Failed to start") != std::wstring::npos) return line;
+    }
+    return last;
+}
+
+// Часть конфигураций Xray 26 отклоняет политикой, а не схемой: показываем
+// пользователю причину вместо сырого вывода ядра.
+std::wstring DescribeXrayConfigError(const std::wstring& output) {
+    const std::wstring line = MeaningfulXrayError(output);
+    if (line.find(L"vless without TLS") != std::wstring::npos) {
+        return L"Сервер не использует шифрование, а Xray 26 запрещает VLESS без TLS/Reality "
+               L"на публичных адресах. Нужна ссылка с security=tls или security=reality.";
+    }
+    if (line.find(L"trojan without TLS") != std::wstring::npos) {
+        return L"Xray 26 запрещает Trojan без TLS. Нужна ссылка с security=tls.";
+    }
+    if (line.find(L"unknown cipher method") != std::wstring::npos) {
+        return L"Сервер использует шифр Shadowsocks, который Xray 26 не поддерживает. "
+               L"Нужен AEAD-шифр (aes-256-gcm, chacha20-ietf-poly1305) или 2022-blake3-*.";
+    }
+    return line.empty() ? L"Xray отклонил конфигурацию."
+                        : L"Xray отклонил конфигурацию: " + line;
 }
 
 bool WriteUtf8File(const std::wstring& path, const std::wstring& content) {
@@ -2022,9 +2057,9 @@ bool ProbeProfile(const Profile& profile, unsigned index, int& latency, std::wst
         }
         DWORD exitCode = ERROR_PROCESS_ABORTED;
         const std::wstring validation = CaptureCommand(g_root + L"\\xray\\xray.exe",
-            L"run -test -c \"" + configPath + L"\"", &exitCode, 10000);
+            L"run -test -c \"" + configPath + L"\"", &exitCode, 10000, false);
         if (exitCode != 0) {
-            error = L"Xray отклонил временную конфигурацию: " + validation;
+            error = DescribeXrayConfigError(validation);
             cleanup();
             return false;
         }
@@ -2719,8 +2754,8 @@ void OnConnect(const std::wstring& profileId) {
         ConnectResult result = { generation, profileId, L"", isOlcrtc, 0 };
         if (!ParseProfile(link, vless, olcrtc, isOlcrtc, prepareError)) {
             result.error = prepareError;
-        } else if (mode == L"socks5" && !IsLocalPortAvailable(10809)) {
-            result.error = L"Локальный порт 10809 уже занят. Закройте приложение, использующее этот порт.";
+        } else if (!IsLocalPortAvailable(10809)) {
+            result.error = L"Локальный порт 10809 занят. Закройте приложение, использующее этот порт, и повторите попытку.";
         } else if (isOlcrtc && !WriteUtf8File(g_olcrtcConfigPath, BuildOlcrtcYaml(olcrtc))) {
             result.error = L"Не удалось записать конфигурацию olcrtc";
         } else {
@@ -2740,9 +2775,9 @@ void OnConnect(const std::wstring& profileId) {
                 DWORD exitCode = ERROR_PROCESS_ABORTED;
                 const std::wstring output = CaptureCommand(
                     g_root + L"\\xray\\xray.exe",
-                    L"run -test -c \"" + g_configPath + L"\"", &exitCode, 10000);
+                    L"run -test -c \"" + g_configPath + L"\"", &exitCode, 10000, false);
                 if (exitCode != 0)
-                    result.error = L"Xray отклонил конфигурацию: " + output;
+                    result.error = DescribeXrayConfigError(output);
             }
         }
         result.isOlcrtc = isOlcrtc;
