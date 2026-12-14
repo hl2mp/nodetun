@@ -21,7 +21,9 @@ assets and work offline.
 
 ## Current scope
 
-- VLESS and olcrtc links can be imported from the clipboard or edited manually.
+- VLESS and olcrtc links can be imported from the clipboard, entered manually
+  as a link (the «Ввести ссылку вручную» dialog also accepts an HTTP(S)
+  subscription URL or a `nodeway://import#…` link), or edited manually.
 - HTTP(S) subscriptions support plain text or Base64 responses, `#name`,
   `#refresh`, `#support-url`, and per-server `##name` directives. The name is
   taken from the `profile-title` response header (plain or `base64:` encoded)

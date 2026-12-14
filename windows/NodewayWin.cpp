@@ -4020,11 +4020,24 @@ std::wstring ReadClipboardText() {
     return value;
 }
 
-std::wstring ImportText(const std::wstring& input) {
+std::wstring ImportText(const std::wstring& input, const std::wstring& source = L"clipboard") {
     const std::wstring text = Trim(input);
-    if (text.empty()) return ResultJson(false, L"В буфере обмена нет текста");
+    if (text.empty())
+        return ResultJson(false, source == L"clipboard" ? L"В буфере обмена нет текста" : L"Не указана ссылка");
     const std::wstring first = Trim(text.substr(0, text.find_first_of(L"\r\n")));
     const std::wstring normalizedFirst = Lower(first);
+    if (normalizedFirst.compare(0, 10, L"nodeway://") == 0) {
+        const std::size_t hash = first.find(L'#');
+        if (hash == std::wstring::npos)
+            return ResultJson(false, L"Ссылка импорта не содержит адреса подписки");
+        const std::wstring payload = Trim(first.substr(hash + 1));
+        if (payload.empty() || payload.size() > 8192)
+            return ResultJson(false, L"Ссылка импорта не содержит адреса подписки");
+        const std::wstring url = UnwrapImportPayload(payload);
+        if (url.compare(0, 7, L"http://") != 0 && url.compare(0, 8, L"https://") != 0)
+            return ResultJson(false, L"Ссылка импорта не содержит адреса подписки");
+        return AddOrRefreshSubscription(url);
+    }
     if (normalizedFirst.compare(0, 7, L"http://") == 0 ||
         normalizedFirst.compare(0, 8, L"https://") == 0) {
         return AddOrRefreshSubscription(first);
@@ -4039,7 +4052,7 @@ std::wstring ImportText(const std::wstring& input) {
     for (const auto& entry : parsed.supported) {
         std::wstring id, error;
         const std::size_t before = g_profiles.size();
-        if (AddProfile(entry.raw, entry.name, L"clipboard", id, error) &&
+        if (AddProfile(entry.raw, entry.name, source, id, error) &&
             g_profiles.size() > before) {
             ++added;
         } else if (!error.empty() && firstError.empty()) {
@@ -4419,7 +4432,8 @@ public:
             { L"setConnectionMode", 29 }, { L"browseExecutable", 30 },
             { L"setHwidEnabled", 31 }, { L"hwidEnabled", 32 }, { L"getHwid", 33 }, { L"getAppIcon", 34 },
             { L"setUserAgent", 35 }, { L"getUserAgent", 36 },
-            { L"getDefaultUserAgent", 37 }, { L"resetUserAgent", 38 }
+            { L"getDefaultUserAgent", 37 }, { L"resetUserAgent", 38 },
+            { L"importFromText", 39 }
         };
         for (UINT i = 0; i < count; ++i) {
             ids[i] = DISPID_UNKNOWN;
@@ -4642,6 +4656,9 @@ public:
                 JsonQuote(kDefaultUserAgent) + L'}');
             break;
         }
+        case 39:
+            SetReturnString(result, ImportText(GetArgumentString(params, 0), L"link"));
+            break;
         case 17:
             SetReturnString(result, g_xrayVersion);
             break;

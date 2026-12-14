@@ -1155,6 +1155,15 @@
       margin-top: 4px; padding: 9px 12px; border-radius: var(--r-control);
       background: var(--status-error-bg); color: var(--status-error); font-size: 12.5px;
     }
+    .link-input {
+      min-height: 96px; resize: vertical;
+      font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
+      word-break: break-all;
+    }
+    .link-hint {
+      margin-top: 8px; color: var(--text-tertiary);
+      font-size: 12px; line-height: 1.45;
+    }
     .grid-wide { grid-template-columns: 1fr 110px; }
     .protocol-tab:focus-visible { outline-offset: -2px; }
     .check-row { display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; margin-top: 4px; }
@@ -1786,10 +1795,36 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v.5"/><path d="M8.5 11h7M8.5 15h5"/></svg>
         Добавить из буфера обмена
       </button>
+      <button class="menu-item" data-action="link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        Ввести ссылку вручную
+      </button>
       <button class="menu-item" data-action="manual">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
         Создать вручную
       </button>
+    </div>
+  </div>
+
+  <!-- Ввод ссылки вручную -->
+  <div class="fluent-dialog" id="linkSheet" style="max-width: 520px;">
+    <div class="dialog-header">
+      <span class="dialog-title">Добавить по ссылке</span>
+      <button class="win-btn subtle icon-only" data-action="cancel" aria-label="Закрыть">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="fluent-field">
+        <label class="fluent-label" for="linkInput">Ссылка</label>
+        <textarea id="linkInput" class="fluent-input link-input" rows="4" spellcheck="false" autocomplete="off" placeholder="https://example.com/sub/… или vless://…"></textarea>
+        <div class="link-hint">Ссылка на подписку (https://…) или ссылка профиля (vless://…, olcrtc://…). Несколько ссылок профилей можно указать по одной на строке.</div>
+      </div>
+      <div class="form-error" id="linkError" hidden></div>
+    </div>
+    <div class="dialog-footer">
+      <button class="win-btn" id="linkCancel">Отмена</button>
+      <button class="win-btn primary" id="linkSubmit">Добавить</button>
     </div>
   </div>
 
@@ -2561,7 +2596,7 @@
   const IDS = ['powerBtn', 'powerBtnRing', 'uptime', 'connectionCaption', 'latency', 'traffic', 'trafficDown', 'trafficUp', 'trafficTotal', 'statusText', 'statusHint', 'statusChip', 'subscriptions', 'localGroup',
     'subAdmin', 'contentArea', 'logBody', 'logCard', 'selectedPingBtn', 'journalRow', 'journalSwitch', 'journalDisabledState', 'scrim',
     'hwidRow', 'hwidSwitch', 'hwidValue', 'userAgentInput', 'userAgentSave', 'userAgentReset',
-    'sheet', 'themeSheet', 'themeRow', 'themeValue', 'connectionModeRow', 'connectionModeValue', 'connectionModeAddress',
+    'sheet', 'linkSheet', 'linkInput', 'linkError', 'linkCancel', 'linkSubmit', 'themeSheet', 'themeRow', 'themeValue', 'connectionModeRow', 'connectionModeValue', 'connectionModeAddress',
     'connectionModeAddressLabel', 'connectionModeAddressValue', 'connectionModeAvailability', 'connectionModeSheet',
     'modal', 'modalTitle', 'modalBody', 'modalConnect', 'editModal', 'appPicker',
     'coreVersion', 'olcrtcVersion', 'appVersion', 'footerAppVersion', 'updateBanner', 'updateVersion', 'updateSize', 'updateProgress',
@@ -2599,7 +2634,7 @@
     else toast(reply.message, { error: reply.ok === false, success: reply.ok === true });
   }
 
-  const OVERLAYS = ['sheet', 'themeSheet', 'connectionModeSheet', 'modal', 'editModal', 'alert', 'appPicker', 'scrim'];
+  const OVERLAYS = ['sheet', 'linkSheet', 'themeSheet', 'connectionModeSheet', 'modal', 'editModal', 'alert', 'appPicker', 'scrim'];
   function closeOverlays() {
     /* Закрытие выбора приложений крестиком/фоном/Esc = отмена: возвращаем прежний список. */
     if (pickerSnapshot && el.appPicker.classList.contains('open')) { splitPackages = pickerSnapshot; pickerSnapshot = null; renderSplit(); }
@@ -3172,7 +3207,7 @@
     appendProfileName(el.modalTitle, p.name);
     clear(el.modalBody);
 
-    const source = p.fromSubscription ? (p.subscriptionName || 'подписка') : (p.source === 'manual' ? 'вручную' : 'буфер обмена');
+    const source = p.fromSubscription ? (p.subscriptionName || 'подписка') : (p.source === 'manual' ? 'вручную' : p.source === 'link' ? 'по ссылке' : 'буфер обмена');
     const details = (p.type === 'olcrtc' ? [
       ['Тип', 'OLCRTC'], ['Провайдер', (p.provider || '—').toUpperCase()], ['Транспорт', p.transport], ['Комната', p.room]
     ] : [
@@ -4051,6 +4086,30 @@ setVal('editName', p ? p.name : '');
     showReply(reply);
   }
 
+  function showLinkError(text) {
+    el.linkError.textContent = text;
+    el.linkError.hidden = !text;
+  }
+
+  function openLinkDialog() {
+    closeOverlays();
+    el.linkInput.value = '';
+    showLinkError('');
+    openOverlay(el.linkSheet);
+    requestAnimationFrame(() => el.linkInput.focus());
+  }
+
+  function submitLink() {
+    const text = el.linkInput.value.trim();
+    if (!text) { showLinkError('Вставьте или введите ссылку'); return; }
+    const reply = parse(call('importFromText', text));
+    if (!reply) { showLinkError('Не удалось добавить ссылку'); return; }
+    if (reply.ok === false) { showLinkError(reply.message || 'Не удалось добавить ссылку'); return; }
+    closeOverlays();
+    log(reply.message);
+    showReply(reply);
+  }
+
   /* ================= Обработчики ================= */
 const editNameEl = F('editName');
   function getRawText(el) {
@@ -4253,7 +4312,15 @@ renderingEditName = false;
     closeOverlays();
     if (action === 'manual') openEditModal(null);
     else if (action === 'import') importClipboard();
+    else if (action === 'link') openLinkDialog();
   });
+
+  el.linkCancel.onclick = closeOverlays;
+  el.linkSubmit.onclick = submitLink;
+  el.linkInput.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submitLink(); }
+  });
+  el.linkInput.addEventListener('input', () => showLinkError(''));
 
   el.modal.addEventListener('click', e => {
     const btn = e.target.closest('[data-action]');

@@ -969,6 +969,40 @@ setThemeMode: function (mode) {
       });
     },
 
+    importFromText: function (text) {
+      var value = String(text == null ? '' : text).trim();
+      if (!value) {
+        return JSON.stringify({ ok: false, message: 'Не указана ссылка' });
+      }
+      if (/^https?:\/\//i.test(value) || /^nodeway:\/\//i.test(value)) {
+        return window.NodewayVpn.importFromClipboard();
+      }
+      var links = value.split(/\r?\n/).map(function (line) { return line.trim(); }).filter(function (line) {
+        return line.indexOf('vless://') === 0 || line.indexOf('olcrtc://') === 0;
+      });
+      if (!links.length) {
+        return JSON.stringify({ ok: false, message: 'Не найдены ссылки vless:// или olcrtc://' });
+      }
+      var added = 0;
+      links.forEach(function (link) {
+        var name = '';
+        var hash = link.indexOf('#');
+        if (hash >= 0) {
+          try { name = decodeURIComponent(link.slice(hash + 1)); } catch (e) { name = link.slice(hash + 1); }
+        }
+        try {
+          if (JSON.parse(window.NodewayVpn.saveProfile('', link, name)).ok) added++;
+        } catch (e) {}
+      });
+      if (!added) {
+        return JSON.stringify({ ok: false, message: 'Такие ссылки уже были добавлены' });
+      }
+      return JSON.stringify({
+        ok: true, added: added, total: links.length, unsupported: 0,
+        message: 'Добавлено профилей: ' + added
+      });
+    },
+
     coreVersion: function () { return '26.9.30 (mock)'; },
     olcrtcVersion: function () { return 'v0.12.0 (mock)'; },
     appVersion: function () { return '1.0.4'; },
