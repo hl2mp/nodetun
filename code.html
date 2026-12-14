@@ -4379,7 +4379,20 @@ renderingEditName = false;
     if (e.key === 'Enter') { e.preventDefault(); saveUserAgent(el.userAgentInput.value); }
   });
 
-  $('checkUpdateBtn').onclick = () => call('checkUpdate');
+  let checkUpdateTimer = null;
+  $('checkUpdateBtn').onclick = () => {
+    const btn = $('checkUpdateBtn');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    toast('Проверка обновлений…', { spinner: true, sticky: true });
+    clearTimeout(checkUpdateTimer);
+    checkUpdateTimer = setTimeout(() => {
+      btn.disabled = false;
+      hideToast();
+      toast('Нет ответа от сервера обновлений. Попробуйте позже.', { error: true });
+    }, 30000);
+    call('checkUpdate');
+  };
   $('importProfiles').onclick = importClipboard;
 
   el.themeRow.onclick = () => { renderTheme(); openOverlay(el.themeSheet); };
@@ -4539,6 +4552,9 @@ renderingEditName = false;
   window.onJournalEntries = payload => appendJournal(parse(payload), false);
 
   window.onUpdateAvailable = (version, fileName, sizeText) => {
+    clearTimeout(checkUpdateTimer);
+    $('checkUpdateBtn').disabled = false;
+    hideToast();
     const size = String(sizeText || '').trim();
     el.updateVersion.textContent = version || '';
     el.updateSize.textContent = size ? (size[0] === '(' ? ' ' : ' · ') + size : '';
@@ -4551,7 +4567,18 @@ renderingEditName = false;
   };
   window.onUpdateProgress = percent => { el.updateProgressBar.style.width = percent + '%'; };
   window.onUpdateDownloaded = () => setUpdateStage('ready');
-  window.onUpdateNotAvailable = () => dialog('Обновление', 'Обновлений не найдено.', 'ОК', null);
+  window.onUpdateNotAvailable = () => {
+    clearTimeout(checkUpdateTimer);
+    $('checkUpdateBtn').disabled = false;
+    hideToast();
+    dialog('Обновление', 'Обновлений не найдено.', 'ОК', null);
+  };
+  window.onUpdateError = (message) => {
+    clearTimeout(checkUpdateTimer);
+    $('checkUpdateBtn').disabled = false;
+    hideToast();
+    toast(message || 'Ошибка проверки обновлений.', { error: true });
+  };
 
   window.onVpnState = payload => {
     const data = parse(payload);
