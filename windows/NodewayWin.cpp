@@ -532,6 +532,8 @@ bool ParseVmessLink(const std::wstring& link, Vless& out, std::wstring& error) {
             out.remark = get(L"ps");
             out.query[L"type"] = get(L"net");
             if (out.query[L"type"].empty()) out.query[L"type"] = L"tcp";
+            out.query[L"headerType"] = get(L"type");
+            out.query[L"seed"] = get(L"seed");
             out.query[L"security"] = get(L"tls");
             out.query[L"scy"] = get(L"scy");
             if (out.query[L"security"] == L"tls") out.query[L"security"] = L"tls";
@@ -1476,7 +1478,19 @@ std::wstring BuildXrayConfig(const Vless* vless, int socksPort,
             stream << L",\"httpupgradeSettings\":{\"path\":" << JsonQuote(QueryValue(*vless, L"path", L"/"))
                 << L",\"host\":" << JsonQuote(QueryValue(*vless, L"host")) << L'}';
         } else if (network == L"mkcp") {
-            stream << L",\"kcpSettings\":{}";
+            stream << L",\"kcpSettings\":{";
+            const std::wstring headerType = QueryValue(*vless, L"headerType");
+            const std::wstring seed = QueryValue(*vless, L"seed");
+            bool hasKcpField = false;
+            if (!headerType.empty()) {
+                stream << L"\"header\":{\"type\":" << JsonQuote(headerType) << L"}";
+                hasKcpField = true;
+            }
+            if (!seed.empty()) {
+                if (hasKcpField) stream << L',';
+                stream << L"\"seed\":" << JsonQuote(seed);
+            }
+            stream << L"}";
         }
         stream << L'}';
 

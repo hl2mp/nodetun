@@ -1935,7 +1935,7 @@
         </div>
         <div class="fluent-field" id="vmessSecurityField" hidden>
           <label class="fluent-label" for="vmessSecurity">Шифрование VMess</label>
-          <select id="vmessSecurity" class="fluent-select"><option value="auto">auto</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option></select>
+          <select id="vmessSecurity" class="fluent-select"><option value="auto">auto</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option><option value="none">none</option><option value="zero">zero</option></select>
         </div>
         <div class="field-grid-2">
           <div class="fluent-field" id="xrayMethodField">
@@ -1993,6 +1993,18 @@
           <div class="fluent-field">
             <label class="fluent-label" for="vlessAlpn">ALPN</label>
             <input type="text" id="vlessAlpn" class="fluent-input" placeholder="h2,http/1.1" spellcheck="false">
+          </div>
+        </div>
+        <div id="kcpFields">
+          <div class="field-grid-2">
+            <div class="fluent-field">
+              <label class="fluent-label" for="vlessHeader">Header (mKCP)</label>
+              <select id="vlessHeader" class="fluent-select"><option value="">— не задано</option><option>none</option><option>srtp</option><option>utp</option><option>wechat-video</option><option>dtls</option><option>wireguard</option></select>
+            </div>
+            <div class="fluent-field">
+              <label class="fluent-label" for="vlessSeed">Seed (mKCP)</label>
+              <input type="text" id="vlessSeed" class="fluent-input" placeholder="— не задано" spellcheck="false">
+            </div>
           </div>
         </div>
         <div class="field-grid-2">
@@ -2140,6 +2152,14 @@
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new TextDecoder().decode(bytes);
+  };
+  // Длина декодированного base64 (для ключей Shadowsocks 2022), -1 при ошибке.
+  const b64ByteLength = s => {
+    try {
+      let t = String(s).trim().replace(/-/g, '+').replace(/_/g, '/');
+      while (t.length % 4) t += '=';
+      return atob(t).length;
+    } catch (e) { return -1; }
   };
   const h = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -3305,15 +3325,28 @@
     const isSocks = proto === 'socks';
     const isHttp = proto === 'http';
     const hasStreamSettings = isVless || isVmess || isTrojan;
-    const network = F('vlessNetwork').value;
+    const network = F('vlessNetwork').value === 'raw' ? 'tcp' : F('vlessNetwork').value;
+
+    // Trojan без TLS Xray 26 отклоняет, поэтому вариант none недоступен.
+    const noneOption = F('vlessSecurity').querySelector('option[value="none"]');
+    if (noneOption) noneOption.disabled = isTrojan;
+    if (isTrojan && F('vlessSecurity').value === 'none') F('vlessSecurity').value = 'tls';
+
+    // REALITY работает только с RAW/TCP, gRPC и XHTTP. Неподходящий импорт
+    // не подменяем молча: ошибка покажется при сохранении.
+    const realityAllowed = hasStreamSettings && ['tcp', 'grpc', 'xhttp'].includes(network);
+    const realityOption = F('vlessSecurity').querySelector('option[value="reality"]');
+    if (realityOption) realityOption.disabled = !realityAllowed;
+
     const security = F('vlessSecurity').value;
     const isTls = security === 'tls';
     const isReality = security === 'reality';
     const hasTlsSettings = hasStreamSettings && (isTls || isReality);
-    const isRaw = network === 'tcp' || network === 'raw';
+    const isRaw = network === 'tcp';
     const isGrpc = network === 'grpc';
     const isXhttp = network === 'xhttp';
-    const supportsHostPath = ['ws', 'websocket', 'xhttp', 'httpupgrade'].includes(network);
+    const isKcp = network === 'kcp';
+    const supportsHostPath = ['ws', 'xhttp', 'httpupgrade'].includes(network);
 
     if (F('xrayUuidField')) F('xrayUuidField').hidden = !(isVless || isVmess || isTrojan);
     F('vlessEncryptionField').hidden = !isVless;
@@ -3336,11 +3369,12 @@
     F('vlessFlow').closest('.fluent-field').hidden = !isVless || !isRaw || !(isTls || isReality);
     F('vlessFp').closest('.fluent-field').hidden = !(hasStreamSettings && hasTlsSettings);
     F('vlessInsecure').closest('.check-row').hidden = !(hasStreamSettings && isTls);
+    if (F('kcpFields')) F('kcpFields').hidden = !(hasStreamSettings && isKcp);
 
-    const realityOption = F('vlessSecurity').querySelector('option[value="reality"]');
-    if (realityOption) realityOption.disabled = !(hasStreamSettings && (isRaw || isGrpc || isXhttp));
-    if (isReality && realityOption && realityOption.disabled) F('vlessSecurity').value = 'tls';
-    F('realityFields').hidden = !(hasStreamSettings && F('vlessSecurity').value === 'reality');
+    // flow имеет смысл только у VLESS поверх RAW/TCP с TLS или REALITY.
+    if (!(isVless && isRaw && hasTlsSettings)) setSelectValue('vlessFlow', '');
+
+    F('realityFields').hidden = !(hasStreamSettings && security === 'reality');
 
     Array.from(F('vlessMode').options).forEach(option => {
       if (!option.value) return;
@@ -3379,6 +3413,7 @@
     setVal('vlessSni', ''); setVal('vlessPath', '');
     setVal('vlessHost', ''); setVal('vlessServiceName', ''); setVal('vlessAuthority', ''); setVal('vlessAlpn', '');
     setSelectValue('vlessMode', ''); setSelectValue('vlessFlow', ''); setSelectValue('vlessFp', '');
+    setSelectValue('vlessHeader', ''); setVal('vlessSeed', '');
     setVal('vlessPbk', ''); setVal('vlessSid', ''); setVal('vlessSpx', '/');
     F('vlessInsecure').checked = false;
     F('httpTls').checked = false;
@@ -3389,11 +3424,12 @@
     updateXrayProtocolFields();
   }
 
-   const VLESS_MANAGED = ['security', 'type', 'sni', 'host', 'path', 'serviceName', 'alpn', 'mode', 'flow', 'encryption', 'pbk', 'sid', 'spx', 'fp', 'allowInsecure', 'authority'];
+   const VLESS_MANAGED = ['security', 'type', 'sni', 'host', 'path', 'serviceName', 'alpn', 'mode', 'flow', 'encryption', 'pbk', 'sid', 'spx', 'fp', 'allowInsecure', 'authority', 'headerType', 'seed'];
 
   function parseLinkToFields(link) {
     const raw = (link || '').trim();
     let m;
+    vlessExtra = {};
     if ((m = /^vless:\/\/([^@]*)@([^?#]*)(?:\?([^#]*))?/.exec(raw))) {
       setScheme('vless');
       F('xrayProtocol').value = 'vless';
@@ -3414,8 +3450,11 @@
       vlessExtra = {};
       keys(params).forEach(k => { if (!VLESS_MANAGED.includes(k)) vlessExtra[k] = params[k]; });
 
-      const security = params.security || 'none';
+      const security = (params.security || 'none').toLowerCase() === 'xtls' ? 'tls' : (params.security || 'none').toLowerCase();
       let net = (params.type || 'tcp').toLowerCase();
+      if (net === 'raw') net = 'tcp';
+      if (net === 'websocket') net = 'ws';
+      if (net === 'mkcp') net = 'kcp';
       if (net === 'splithttp' || net === 'http' || net === 'h2') net = 'xhttp';
 
       setVal('vlessId', dec(m[1])); setVal('vlessEncryption', params.encryption || 'none');
@@ -3426,7 +3465,7 @@
        setVal('vlessSni', params.sni);
        setVal('vlessPath', params.path);
        setVal('vlessHost', params.host);
-       setVal('vlessServiceName', params.serviceName); setVal('vlessAuthority', params.authority);
+       setVal('vlessServiceName', params.serviceName || (net === 'grpc' ? params.path : '')); setVal('vlessAuthority', params.authority);
        setVal('vlessAlpn', params.alpn);
        
       setSelectValue('vlessMode', params.mode);
@@ -3435,6 +3474,8 @@
       setVal('vlessSid', params.sid);
       setVal('vlessSpx', params.spx || '/');
       setSelectValue('vlessFp', params.fp);
+      setSelectValue('vlessHeader', params.headerType || '');
+      setVal('vlessSeed', params.seed || '');
       F('vlessInsecure').checked = params.allowInsecure === '1' || params.allowInsecure === 'true';
       F('realityFields').hidden = security !== 'reality';
     } else if (/^vmess:\/\//.test(raw)) {
@@ -3449,8 +3490,13 @@
           setVal('vlessId', json.id || ''); setSelectValue('vmessSecurity', json.scy || 'auto');
           setVal('vlessAddress', json.add || '');
           setVal('vlessPort', json.port || '443');
-          setSelectValue('vlessSecurity', (json.tls === 'tls') ? 'tls' : 'none');
+          let security = (json.tls || 'none').toLowerCase();
+          if (security === 'xtls') security = 'tls';
+          setSelectValue('vlessSecurity', security);
           let net = (json.net || 'tcp').toLowerCase();
+          if (net === 'raw') net = 'tcp';
+          if (net === 'websocket') net = 'ws';
+          if (net === 'mkcp') net = 'kcp';
           if (net === 'splithttp' || net === 'http' || net === 'h2') net = 'xhttp';
           setSelectValue('vlessNetwork', net);
           setVal('vlessSni', json.sni || '');
@@ -3464,6 +3510,8 @@
           setVal('vlessSid', json.sid || '');
           setVal('vlessSpx', json.spx || '/');
           setSelectValue('vlessFp', json.fp || '');
+          setSelectValue('vlessHeader', json.type || '');
+          setVal('vlessSeed', json.seed || '');
           if (json.allowInsecure) F('vlessInsecure').checked = true;
         } catch (e) {}
       } else {
@@ -3484,8 +3532,11 @@
             const k = i < 0 ? pair : pair.slice(0, i);
             if (k) params[dec(k)] = i < 0 ? '' : dec(pair.slice(i + 1));
           });
-          const security = params.security || 'none';
+          const security = (params.security || 'none').toLowerCase() === 'xtls' ? 'tls' : (params.security || 'none').toLowerCase();
           let net = (params.type || 'tcp').toLowerCase();
+          if (net === 'raw') net = 'tcp';
+          if (net === 'websocket') net = 'ws';
+          if (net === 'mkcp') net = 'kcp';
           if (net === 'splithttp' || net === 'http' || net === 'h2') net = 'xhttp';
           setSelectValue('vlessSecurity', security);
           setSelectValue('vmessSecurity', params.scy || 'auto');
@@ -3493,7 +3544,7 @@
           setVal('vlessSni', params.sni);
           setVal('vlessPath', params.path);
           setVal('vlessHost', params.host);
-          setVal('vlessServiceName', params.serviceName); setVal('vlessAuthority', params.authority);
+          setVal('vlessServiceName', params.serviceName || (net === 'grpc' ? params.path : '')); setVal('vlessAuthority', params.authority);
           setVal('vlessAlpn', params.alpn);
           
           setSelectValue('vlessMode', params.mode);
@@ -3502,6 +3553,8 @@
           setVal('vlessSid', params.sid);
           setVal('vlessSpx', params.spx || '/');
           setSelectValue('vlessFp', params.fp);
+          setSelectValue('vlessHeader', params.headerType || '');
+          setVal('vlessSeed', params.seed || '');
           F('vlessInsecure').checked = params.allowInsecure === '1' || params.allowInsecure === 'true';
         }
       }
@@ -3523,15 +3576,18 @@
         const k = i < 0 ? pair : pair.slice(0, i);
         if (k) params[dec(k)] = i < 0 ? '' : dec(pair.slice(i + 1));
       });
-      const security = params.security || 'tls';
+      const security = (params.security || 'tls').toLowerCase() === 'xtls' ? 'tls' : (params.security || 'tls').toLowerCase();
       let net = (params.type || 'tcp').toLowerCase();
+      if (net === 'raw') net = 'tcp';
+      if (net === 'websocket') net = 'ws';
+      if (net === 'mkcp') net = 'kcp';
       if (net === 'splithttp' || net === 'http' || net === 'h2') net = 'xhttp';
       setSelectValue('vlessSecurity', security);
       setSelectValue('vlessNetwork', net);
       setVal('vlessSni', params.sni);
       setVal('vlessPath', params.path);
       setVal('vlessHost', params.host);
-      setVal('vlessServiceName', params.serviceName); setVal('vlessAuthority', params.authority);
+      setVal('vlessServiceName', params.serviceName || (net === 'grpc' ? params.path : '')); setVal('vlessAuthority', params.authority);
       setVal('vlessAlpn', params.alpn);
       
       setSelectValue('vlessMode', params.mode);
@@ -3540,6 +3596,8 @@
       setVal('vlessSid', params.sid);
       setVal('vlessSpx', params.spx || '/');
       setSelectValue('vlessFp', params.fp);
+      setSelectValue('vlessHeader', params.headerType || '');
+      setVal('vlessSeed', params.seed || '');
       F('vlessInsecure').checked = params.allowInsecure === '1' || params.allowInsecure === 'true';
     } else if (/^ss:\/\//.test(raw)) {
       setScheme('vless');
@@ -3583,11 +3641,12 @@
         setVal('xrayUsername', dec(ci >= 0 ? userinfo.slice(0, ci) : userinfo));
         setVal('xrayPassword', dec(ci >= 0 ? userinfo.slice(ci + 1) : ''));
       }
-      const pm = /^([^:]+):(\d+)$/.exec(hostport) || /^\[([^\]]+)\]:(\d+)$/.exec(hostport);
-      if (pm) { setVal('vlessAddress', pm[1]); setVal('vlessPort', pm[2]); }
-      else setVal('vlessAddress', hostport.replace(/^\[|\]$/g, ''));
-      // parse UDP relay from query params
       const qi = hostport.indexOf('?');
+      const hp = qi >= 0 ? hostport.slice(0, qi) : hostport;
+      const pm = /^([^:]+):(\d+)$/.exec(hp) || /^\[([^\]]+)\]:(\d+)$/.exec(hp);
+      if (pm) { setVal('vlessAddress', pm[1]); setVal('vlessPort', pm[2]); }
+      else setVal('vlessAddress', hp.replace(/^\[|\]$/g, ''));
+      // parse UDP relay from query params
       if (qi >= 0) {
         const queryString = hostport.slice(qi + 1);
         const queryParams = {};
@@ -3608,9 +3667,11 @@
         setVal('xrayUsername', dec(ci >= 0 ? userinfo.slice(0, ci) : userinfo));
         setVal('xrayPassword', dec(ci >= 0 ? userinfo.slice(ci + 1) : ''));
       }
-      const pm = /^([^:]+):(\d+)$/.exec(hostport) || /^\[([^\]]+)\]:(\d+)$/.exec(hostport);
+      const qi = hostport.indexOf('?');
+      const hp = qi >= 0 ? hostport.slice(0, qi) : hostport;
+      const pm = /^([^:]+):(\d+)$/.exec(hp) || /^\[([^\]]+)\]:(\d+)$/.exec(hp);
       if (pm) { setVal('vlessAddress', pm[1]); setVal('vlessPort', pm[2]); }
-      else setVal('vlessAddress', hostport.replace(/^\[|\]$/g, ''));
+      else setVal('vlessAddress', hp.replace(/^\[|\]$/g, ''));
     } else if ((m = /^olcrtc:\/\/([^?]*)\?([^<@]*)(?:<([^>]*)>)?@([^#]*)#([^$]*)/.exec(raw))) {
       setScheme('olcrtc');
       setSelectValue('olcrtcProvider', m[1] || 'jitsi');
@@ -3633,10 +3694,11 @@
     let addr = val('vlessAddress');
     if (addr.includes(':') && !addr.startsWith('[')) addr = '[' + addr + ']';
     const port = val('vlessPort') || '443';
+    const hostPath = n => ['ws', 'xhttp', 'httpupgrade'].includes(n);
 
     if (proto === 'shadowsocks') {
       const method = F('xrayMethod').value;
-      const password = val('xrayPassword') || val('vlessId');
+      const password = val('xrayPassword');
       return 'ss://' + b64urlEncode(method + ':' + password) + '@' + addr + ':' + port +
         (name ? '#' + encodeURIComponent(name) : '');
     }
@@ -3660,23 +3722,29 @@
       const add = (k, v) => { if (v) params.push(k + '=' + encodeURIComponent(v)); };
       const security = F('vlessSecurity').value || 'tls';
       const network = F('vlessNetwork').value;
-      const path = val('vlessPath');
+      const hasTls = security === 'tls' || security === 'reality';
       if (network !== 'tcp') add('type', network);
       if (security !== 'tls') add('security', security);
-      add('sni', val('vlessSni'));
-      add('host', val('vlessHost'));
-      add('serviceName', val('vlessServiceName'));
-      add('authority', val('vlessAuthority'));
-      add('alpn', val('vlessAlpn'));
-      if (path !== '/') add('path', path);
-      if (['grpc', 'xhttp', 'httpupgrade'].includes(network)) add('mode', F('vlessMode').value);
+      if (hasTls) add('sni', val('vlessSni'));
+      if (hostPath(network)) {
+        add('host', val('vlessHost'));
+        const path = val('vlessPath');
+        if (path !== '/') add('path', path);
+      }
+      if (network === 'grpc') {
+        add('serviceName', val('vlessServiceName'));
+        add('authority', val('vlessAuthority'));
+      }
+      if (security === 'tls') add('alpn', val('vlessAlpn'));
+      if (network === 'grpc' || network === 'xhttp') add('mode', F('vlessMode').value);
+      if (network === 'kcp') { add('headerType', F('vlessHeader').value); add('seed', val('vlessSeed')); }
       if (security === 'reality') {
         add('pbk', val('vlessPbk'));
         add('sid', val('vlessSid'));
         if (val('vlessSpx') !== '/') add('spx', val('vlessSpx'));
       }
-      add('fp', F('vlessFp').value);
-      if (F('vlessInsecure').checked) params.push('allowInsecure=1');
+      if (hasTls) add('fp', F('vlessFp').value);
+      if (security === 'tls' && F('vlessInsecure').checked) params.push('allowInsecure=1');
       return 'trojan://' + encodeURIComponent(password) + '@' + addr + ':' + port +
         (params.length ? '?' + params.join('&') : '') + (name ? '#' + encodeURIComponent(name) : '');
     }
@@ -3686,24 +3754,30 @@
       const add = (k, v) => { if (v) params.push(k + '=' + encodeURIComponent(v)); };
       const security = F('vlessSecurity').value;
       const network = F('vlessNetwork').value;
-      const path = val('vlessPath');
+      const hasTls = security === 'tls' || security === 'reality';
       add('scy', F('vmessSecurity').value || 'auto');
       if (network !== 'tcp') add('type', network);
       if (security !== 'none') add('security', security);
-      add('sni', val('vlessSni'));
-      add('host', val('vlessHost'));
-      add('serviceName', val('vlessServiceName'));
-      add('authority', val('vlessAuthority'));
-      add('alpn', val('vlessAlpn'));
-      if (path !== '/') add('path', path);
-      if (['grpc', 'xhttp', 'httpupgrade'].includes(network)) add('mode', F('vlessMode').value);
+      if (hasTls) add('sni', val('vlessSni'));
+      if (hostPath(network)) {
+        add('host', val('vlessHost'));
+        const path = val('vlessPath');
+        if (path !== '/') add('path', path);
+      }
+      if (network === 'grpc') {
+        add('serviceName', val('vlessServiceName'));
+        add('authority', val('vlessAuthority'));
+      }
+      if (security === 'tls') add('alpn', val('vlessAlpn'));
+      if (network === 'grpc' || network === 'xhttp') add('mode', F('vlessMode').value);
+      if (network === 'kcp') { add('headerType', F('vlessHeader').value); add('seed', val('vlessSeed')); }
       if (security === 'reality') {
         add('pbk', val('vlessPbk'));
         add('sid', val('vlessSid'));
         if (val('vlessSpx') !== '/') add('spx', val('vlessSpx'));
       }
-      add('fp', F('vlessFp').value);
-      if (F('vlessInsecure').checked) params.push('allowInsecure=1');
+      if (hasTls) add('fp', F('vlessFp').value);
+      if (security === 'tls' && F('vlessInsecure').checked) params.push('allowInsecure=1');
       return 'vmess://' + val('vlessId') + '@' + addr + ':' + port +
         (params.length ? '?' + params.join('&') : '') + (name ? '#' + encodeURIComponent(name) : '');
     }
@@ -3713,27 +3787,32 @@
     const add = (k, v) => { if (v) params.push(k + '=' + encodeURIComponent(v)); };
     const security = F('vlessSecurity').value;
     const network = F('vlessNetwork').value;
-    const path = val('vlessPath');
     const spx = val('vlessSpx');
+    const hasTls = security === 'tls' || security === 'reality';
 
     if (network !== 'tcp') add('type', network);
     if (security !== 'none') add('security', security);
-    add('sni', val('vlessSni'));
-    add('host', val('vlessHost'));
-    add('serviceName', val('vlessServiceName'));
-    add('authority', val('vlessAuthority'));
-    add('alpn', val('vlessAlpn'));
-    
-    if (path !== '/') add('path', path);
-    if (['grpc', 'xhttp', 'httpupgrade'].includes(network)) add('mode', F('vlessMode').value);
+    if (hasTls) add('sni', val('vlessSni'));
+    if (hostPath(network)) {
+      add('host', val('vlessHost'));
+      const path = val('vlessPath');
+      if (path !== '/') add('path', path);
+    }
+    if (network === 'grpc') {
+      add('serviceName', val('vlessServiceName'));
+      add('authority', val('vlessAuthority'));
+    }
+    if (security === 'tls') add('alpn', val('vlessAlpn'));
+    if (network === 'grpc' || network === 'xhttp') add('mode', F('vlessMode').value);
+    if (network === 'kcp') { add('headerType', F('vlessHeader').value); add('seed', val('vlessSeed')); }
     if (network === 'tcp') add('flow', F('vlessFlow').value);
     if (security === 'reality') {
       add('pbk', val('vlessPbk'));
       add('sid', val('vlessSid'));
       if (spx !== '/') add('spx', spx);
     }
-    add('fp', F('vlessFp').value);
-    if (F('vlessInsecure').checked) params.push('allowInsecure=1');
+    if (hasTls) add('fp', F('vlessFp').value);
+    if (security === 'tls' && F('vlessInsecure').checked) params.push('allowInsecure=1');
     keys(vlessExtra).forEach(k => add(encodeURIComponent(k), vlessExtra[k]));
 
     return 'vless://' + val('vlessId') + '@' + addr + ':' + (val('vlessPort') || '443') +
@@ -3750,18 +3829,27 @@
     const port = Number(val('vlessPort') || 443);
     if (!(port >= 1 && port <= 65535)) return 'Порт должен быть от 1 до 65535';
     const proto = F('xrayProtocol').value;
-    if ((proto === 'vless' || proto === 'vmess' || proto === 'trojan') && !val('vlessId')) return 'Укажите UUID / пароль';
-    if (proto === 'shadowsocks' && !val('xrayPassword') && !val('vlessId')) return 'Укажите пароль';
+    const isStreamProto = proto === 'vless' || proto === 'vmess' || proto === 'trojan';
+    if (isStreamProto && !val('vlessId')) return 'Укажите UUID / пароль';
     const security = F('vlessSecurity').value;
     const network = F('vlessNetwork').value;
-    if (security === 'reality') {
-      if (!['tcp', 'grpc', 'xhttp'].includes(network)) return 'REALITY поддерживается только с RAW/TCP, gRPC и XHTTP';
-      if (!val('vlessPbk')) return 'Для reality укажите Public Key (pbk)';
-      if (!val('vlessSid')) return 'Для reality укажите Short ID (sid)';
+    if (isStreamProto) {
+      if (!['tcp', 'ws', 'grpc', 'xhttp', 'httpupgrade', 'kcp'].includes(network)) {
+        return 'Тип транспорта не поддерживается';
+      }
+      if (security === 'reality') {
+        if (!['tcp', 'grpc', 'xhttp'].includes(network)) return 'REALITY поддерживается только с RAW/TCP, gRPC и XHTTP';
+        if (!val('vlessPbk')) return 'Для reality укажите Public Key (pbk)';
+      }
     }
-    // Validate gRPC serviceName
-    if (network === 'grpc' && !val('vlessServiceName')) {
-      return 'Укажите Service Name для gRPC';
+    if (proto === 'shadowsocks') {
+      const method = F('xrayMethod').value;
+      const password = val('xrayPassword');
+      if (!password) return 'Укажите пароль Shadowsocks';
+      if (method.startsWith('2022-blake3-')) {
+        const need = method.indexOf('aes-128') >= 0 ? 16 : 32;
+        if (b64ByteLength(password) !== need) return 'Ключ Shadowsocks 2022 должен быть base64 длиной ' + need + ' байт';
+      }
     }
     return '';
   }
@@ -3778,6 +3866,10 @@ setVal('editName', p ? p.name : '');
     setScheme(p && p.type === 'olcrtc' ? 'olcrtc' : 'vless');
     if (p) parseLinkToFields(p.link);
     updateXrayProtocolFields();
+    if (p) {
+      const problem = validateFields();
+      if (problem) showEditError(problem);
+    }
     F('editBody').scrollTop = 0;
     openOverlay(el.editModal);
   }
@@ -4349,8 +4441,12 @@ renderingEditName = false;
   F('schemeVlessBtn').onclick = () => setScheme('vless');
   F('schemeOlcrtcBtn').onclick = () => setScheme('olcrtc');
   F('xrayProtocol').onchange = updateXrayProtocolFields;
-  F('vlessSecurity').onchange = function () { F('realityFields').hidden = this.value !== 'reality'; if (this.value === 'none') setSelectValue('vlessFlow', ''); };
-  F('vlessNetwork').onchange = function () { if (this.value !== 'tcp') setSelectValue('vlessFlow', ''); if (!['grpc', 'xhttp', 'httpupgrade'].includes(this.value)) setSelectValue('vlessMode', ''); };
+  F('vlessSecurity').onchange = function () { if (this.value === 'none') setSelectValue('vlessFlow', ''); updateXrayProtocolFields(); };
+  F('vlessNetwork').onchange = function () {
+    if (this.value !== 'tcp' && this.value !== 'raw') setSelectValue('vlessFlow', '');
+    if (!['grpc', 'xhttp', 'httpupgrade'].includes(this.value)) setSelectValue('vlessMode', '');
+    updateXrayProtocolFields();
+  };
   F('saveProfileBtn').onclick = saveProfile;
   F('cancelEditBtn').onclick = F('cancelEditX').onclick = closeOverlays;
 
