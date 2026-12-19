@@ -9,7 +9,7 @@ Install Visual Studio 2026 Build Tools with the **Desktop development with C++**
 workload and the WebView2 Runtime. Then run from the repository root:
 
 ```powershell
-& 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\MSBuild.exe' `
+& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe' `
   '.\windows\NodewayWin.vcxproj' /restore /p:Configuration=Release /p:Platform=x64
 ```
 
