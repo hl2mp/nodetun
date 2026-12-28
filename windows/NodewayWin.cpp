@@ -1102,6 +1102,8 @@ void EnsureDirectories() {
     g_dataDir = length && length < ARRAYSIZE(local) ? local : g_root;
     g_dataDir += L"\\NodewayVPN";
     CreateDirectoryW(g_dataDir.c_str(), nullptr);
+    std::wofstream coreLog(g_dataDir + L"\\core.log", std::ios::trunc);
+    coreLog.close();
     g_storePath = g_root + L"\\profiles.db";
     g_configPath = g_dataDir + L"\\xray.json";
     g_olcrtcConfigPath = g_dataDir + L"\\olcrtc.yaml";
@@ -2612,7 +2614,7 @@ void RequestTrafficQuery() {
             L" -pattern \"outbound>>>proxy>>>traffic>>>\"";
         DWORD exitCode = ERROR_PROCESS_ABORTED;
         const std::wstring output = CaptureCommand(
-            g_root + L"\\xray\\xray.exe", arguments, &exitCode, 2000, false);
+            g_root + L"\\xray\\xray.exe", arguments, &exitCode, 5000, false);
         sample.sampledAt = GetTickCount64();
         if (exitCode == 0) {
             bool hasUpload = false;
@@ -2650,8 +2652,7 @@ void HandleTrafficResults() {
     if (latest == samples.rend()) return;
     const TrafficSample& sample = *latest;
     if (!sample.ok) {
-        g_trafficHaveBaseline = false;
-        ExecuteScript(L"window.onTrafficStats&&window.onTrafficStats({\"found\":false});");
+        // Transient query failure: keep baseline and UI values.
         return;
     }
     const ULONGLONG now = sample.sampledAt;

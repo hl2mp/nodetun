@@ -2776,12 +2776,17 @@
 
   function renderLatency() {
     if (ping.running) { el.latency.textContent = 'Проверяем отклик…'; return; }
+    const profile = selectedProfile();
+    const measured = profile ? ping.results[profile.id] : undefined;
+    const known = typeof measured === 'number' && !Number.isNaN(measured);
     if (state === 'connected') {
       el.latency.textContent = latencyMs > 0
         ? 'Отклик: ' + latencyMs + ' мс'
-        : 'Отклик: измеряется…';
+        : (known ? 'Отклик: ' + measured + ' мс' : 'Отклик: измеряется…');
     } else if (state === 'connecting' || state === 'disconnecting') {
       el.latency.textContent = 'Отклик: ожидаем соединение…';
+    } else if (known) {
+      el.latency.textContent = 'Отклик: ' + (measured < 0 ? 'Ошибка' : measured + ' мс');
     } else {
       el.latency.textContent = 'Отклик: —';
     }
